@@ -421,6 +421,11 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 .seg button:hover { color: var(--text); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(16,24,40,.12); }
 
+/* Revendedores: clientes associados */
+.rv-clientes-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 22px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.rv-clientes-head h3 { margin: 0; }
+#rv-clientes tfoot td { font-size: 13px; }
+
 /* Indicadores */
 .kpi { position: relative; overflow: hidden; border-radius: 14px; padding: 16px 16px 14px; transition: transform .15s, box-shadow .15s, border-color .15s; }
 .kpi::before { content: ""; position: absolute; left: 0; top: 0; right: 0; height: 3px; background: var(--kc, var(--line)); }
@@ -562,6 +567,11 @@ html { -webkit-text-size-adjust: 100%; }
   .tabela-hist td.c-acoes { grid-column: 1 / -1; }
   #rv-comissoes td.sel { position: absolute; top: 12px; right: 12px; padding: 0; }
   #rv-comissoes td.c-id, #rv-comissoes td.c-acoes { grid-column: 1 / -1; }
+  #rv-clientes td.c-id, #rv-clientes td.c-owner { grid-column: 1 / -1; }
+  #rv-clientes td.c-estado { position: absolute; top: 12px; right: 12px; }
+  #rv-clientes td.c-estado::before, #rv-clientes td.c-owner::before { display: none !important; }
+  #rv-clientes tfoot { display: block; font-size: 13px; color: var(--muted); }
+  #rv-clientes tfoot tr, #rv-clientes tfoot td { display: block; border: none; padding: 2px 0; }
   #rv-comissoes .acoes .btn { flex: 1; }
   #tab-revendedores .toolbar label { flex: 1 1 100%; }
   #rv-pagar-sel { flex: 1 1 100%; }

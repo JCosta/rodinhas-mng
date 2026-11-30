@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202611271030';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202611301430';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -701,6 +701,7 @@ function renderRvDetalhe() {
   const lista = S.comissoes.filter((c) => c.reseller_id === r.id && (filtro === 'todas' || estadoCom(c) === filtro));
   for (const id of [...rvMarcadas]) if (!lista.some((c) => c.id === id && estadoCom(c) === 'porpagar')) rvMarcadas.delete(id);
   const totSel = lista.filter((c) => rvMarcadas.has(c.id)).reduce((t, c) => t + Number(c.commission || 0), 0);
+  renderRvClientes(r);
   $('#rv-det-titulo').innerHTML = `${avatar(r.name)}Comissões de ${esc(r.name)}${r.contact ? ` <span class="muted small">· ${esc(r.contact)}</span>` : ''}`;
   $('#rv-pagar-sel').disabled = rvMarcadas.size === 0;
   $('#rv-pagar-sel').textContent = rvMarcadas.size ? `Marcar ${rvMarcadas.size} como paga${rvMarcadas.size === 1 ? '' : 's'} (${eur(totSel)})` : 'Marcar selecionadas como pagas';
@@ -721,6 +722,28 @@ function renderRvDetalhe() {
         <td data-label="Estado">${est === 'pagas' ? `<span class="badge ativo">Paga ${fmtData(c.commission_paid_at)}</span>` : est === 'porpagar' ? '<span class="badge desligado">Por pagar</span>' : '<span class="badge cancelado">Aguarda cliente</span>'}</td>
         <td class="c-acoes"><div class="acoes">${est === 'pagas' ? `<button class="btn sm ghost" data-rv-desfazer="${c.id}">Marcar como não paga</button>` : est === 'porpagar' ? `<button class="btn sm" data-rv-pagar="${c.id}">Marcar paga</button>` : ''}</div></td></tr>`;
     }).join('') || `<tr><td colspan="8" class="vazio">Sem comissões ${filtro === 'porpagar' ? 'por pagar 👌' : 'neste filtro'}.</td></tr>`}</tbody>`;
+}
+
+// Clientes associados ao revendedor (todos, mesmo com comissão 0)
+function renderRvClientes(r) {
+  const ordem = { em_atraso: 0, a_terminar: 1, ativo: 2, desligado: 3, arquivado: 4, cancelado: 5 };
+  const cli = S.subs.filter((s) => s.reseller_id === r.id)
+    .sort((a, b) => (ordem[a.status] ?? 9) - (ordem[b.status] ?? 9) || String(a.code).localeCompare(String(b.code), 'pt', { numeric: true }));
+  const comCom = cli.filter((s) => Number(s.commission) > 0).length;
+  $('#rv-cli-cnt').textContent = cli.length;
+  const totAno = cli.filter((s) => LIGADOS.includes(s.status)).reduce((t, s) => t + Number(s.commission_year || 0), 0);
+  $('#rv-clientes').innerHTML = `<thead><tr><th>ID</th><th>Owner</th><th>Type</th><th>Avença</th><th class="num">Value</th><th class="num">Comissão / período</th><th>Payment Due</th><th>Estado</th></tr></thead>
+    <tbody>${cli.map((s) => `<tr${estiloType(s.type)}>
+        <td class="c-id"><span class="nome" data-editar="${s.id}">${esc(s.code)}</span></td>
+        <td class="c-owner" data-label="Owner">${s.owner ? avatar(s.owner) + esc(s.owner) : '—'}</td>
+        <td data-label="Type">${chipType(s.type)}</td>
+        <td data-label="Avença">${PER[s.periodicity]}</td>
+        <td class="num" data-label="Value">${eur(s.value)}</td>
+        <td class="num" data-label="Comissão / período">${Number(s.commission) > 0 ? `<b>${eur(s.commission)}</b>` : '<span class="muted">0,00 · sem comissão</span>'}</td>
+        <td data-label="Payment Due">${fmtData(s.payment_due_date)}</td>
+        <td class="c-estado" data-label="Estado">${badge(s.status)}</td></tr>`).join('')
+      || '<tr><td colspan="8" class="vazio">Este revendedor ainda não tem clientes associados. Associa-os no Editar de cada subscritor.</td></tr>'}</tbody>
+    ${cli.length ? `<tfoot><tr><td colspan="5">${cli.length} cliente${cli.length === 1 ? '' : 's'} · ${comCom} com comissão · ${cli.length - comCom} sem comissão</td><td class="num" title="Comissões por ano dos clientes ligados">${eur(totAno)} / ano</td><td colspan="2"></td></tr></tfoot>` : ''}`;
 }
 
 async function marcarComissoes(ids, paga) {
