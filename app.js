@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202611301430';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031442';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -815,6 +815,169 @@ function abrirRevendedor(r) {
   });
 }
 
+// ---------------------------------------------------------------- comparação com o ERP
+// Liga cada linha do ERP ao subscritor pelo ID e compara a data com o Payment Due Date.
+// IDs que começam por 00:1A: só comparação. Outros IDs: podem ser guardados como "Code" (erp_code).
+const ERP = { cab: [], linhas: [], res: null, grupo: 'diferentes' };
+const normId = (v) => String(v ?? '').trim().toUpperCase();
+const ehMac1A = (id) => /^00[:\-]?1A/i.test(String(id).trim());
+
+$('#erp-ficheiro').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const XLSX = await import(XLSX_URL);
+    const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true, raw: /\.csv$/i.test(file.name) })   // CSV: texto tal como está (datas dd/mm/aaaa, sem interpretação americana);
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true });
+    const [cab = [], ...linhas] = rows;
+    ERP.cab = cab.map((x) => String(x).trim());
+    ERP.linhas = linhas.filter((l) => l.some((v) => String(v).trim() !== ''));
+    const cabN = ERP.cab.map(norm);
+        const usados = new Set();
+    const pega = (sin) => { for (const x of sin) { const i = cabN.findIndex((h, j) => !usados.has(j) && h === x); if (i >= 0) { usados.add(i); return i; } }
+      for (const x of sin) { if (x.length < 3) continue; const i = cabN.findIndex((h, j) => !usados.has(j) && h.includes(x)); if (i >= 0) { usados.add(i); return i; } } return -1; };
+    const iId = pega(['id', 'subscriber id', 'mac', 'equipamento', 'device', 'serial']);
+    const iCode = pega(['code', 'codigo', 'erp code']);
+    const iType = pega(['type', 'tipo']);
+    const iData = pega(['paymentduedate', 'payment due date', 'due date', 'data', 'date', 'validade', 'expira', 'vencimento', 'fim', 'ate', 'expiry', 'expiration']);
+    const opts = (sel, opcional) => `<option value="-1">${opcional ? '— não usar —' : '— escolher —'}</option>` + ERP.cab.map((c, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(c || `Coluna ${i + 1}`)}</option>`).join('');
+    $('#erp-col-id').innerHTML = opts(iId);
+    $('#erp-col-data').innerHTML = opts(iData);
+    $('#erp-col-code').innerHTML = opts(iCode, true);
+    $('#erp-col-type').innerHTML = opts(iType, true);
+    $('#erp-info').textContent = `${ERP.linhas.length} linhas lidas de "${file.name}".`;
+    $('#erp-mapa').classList.remove('hidden');
+    $('#erp-resultado').classList.add('hidden');
+  } catch (err) {
+    toast('Não consegui ler o ficheiro: ' + err.message, true);
+  }
+});
+
+$('#erp-comparar').addEventListener('click', () => {
+  const iId = Number($('#erp-col-id').value), iData = Number($('#erp-col-data').value);
+  const iCode = Number($('#erp-col-code').value), iType = Number($('#erp-col-type').value);
+  if (iId < 0 || iData < 0) return toast('Escolhe a coluna do ID e a coluna da data.', true);
+  const subs = new Map(S.subs.map((s) => [normId(s.code), s]));
+  const vistos = new Map();   // id normalizado → nº de linhas
+  const res = { diferentes: [], typeDif: [], soErp: [], soPlataforma: [], iguais: [], semData: [], duplicados: [], total: ERP.linhas.length, code: [] };
+  ERP.linhas.forEach((l, i) => {
+    const idBruto = String(l[iId] ?? '').trim();
+    if (!idBruto) return;
+    const id = normId(idBruto);
+    vistos.set(id, (vistos.get(id) || 0) + 1);
+    if (vistos.get(id) === 2) res.duplicados.push({ id: idBruto, linha: i + 2 });
+    if (vistos.get(id) > 1) return;   // conta só a primeira ocorrência
+    const data = lerData(l[iData]);
+    const s = subs.get(id);
+    const erpCode = iCode >= 0 ? String(l[iCode] ?? '').trim() : '';
+    const erpType = iType >= 0 ? String(l[iType] ?? '').trim() : '';
+    const linha = { id: idBruto, data, s, linhaFich: i + 2, mac: ehMac1A(idBruto), erpCode, erpType };
+    if (!s) return res.soErp.push(linha);
+    // Code: só para IDs que NÃO começam por 00:1A (sem coluna Code, usa o próprio ID)
+    const codeGuardar = linha.mac ? '' : (iCode >= 0 ? erpCode : idBruto);
+    if (codeGuardar && (s.erp_code || '') !== codeGuardar) res.code.push({ ...linha, codeGuardar });
+    const typeDif = iType >= 0 && erpType && erpType.toUpperCase() !== String(s.type || '').toUpperCase();
+    if (typeDif) res.typeDif.push(linha);
+    if (!data) return res.semData.push(linha);
+    if (data !== s.payment_due_date) { linha.dif = s.payment_due_date ? diasEntre(s.payment_due_date, data) : null; return res.diferentes.push(linha); }
+    if (!typeDif) res.iguais.push(linha);
+  });
+  const inclArq = $('#erp-incl-arq').checked;
+  res.soPlataforma = S.subs.filter((s) => !vistos.has(normId(s.code)) && (inclArq || (s.status !== 'cancelado' && s.status !== 'arquivado')))
+    .map((s) => ({ id: s.code, s, data: null }));
+  res.diferentes.sort((a, b) => Math.abs(b.dif ?? 1e9) - Math.abs(a.dif ?? 1e9));
+  ERP.res = res;
+  ERP.grupo = res.diferentes.length ? 'diferentes' : res.soErp.length ? 'soErp' : res.soPlataforma.length ? 'soPlataforma' : 'iguais';
+  renderErp();
+  $('#erp-resultado').classList.remove('hidden');
+  $('#erp-resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+const ERP_GRUPOS = {
+  diferentes: { t: '📅 Datas diferentes', d: 'Existem nos dois lados, mas a data do ERP não é igual ao Payment Due Date.' },
+  typeDif: { t: '🏷️ Type diferente', d: 'Existem nos dois lados, mas o Type do ERP não é igual ao da plataforma.' },
+  soErp: { t: '➕ Só no ERP', d: 'IDs que estão no ERP e não existem na plataforma.' },
+  soPlataforma: { t: '➖ Só na plataforma', d: 'Subscritores da plataforma que não aparecem no ficheiro do ERP.' },
+  semData: { t: '❓ Data ilegível no ERP', d: 'O ID existe nos dois lados, mas a data do ERP está vazia ou num formato que não reconheço.' },
+  duplicados: { t: '🔁 Repetidos no ERP', d: 'IDs que aparecem mais de uma vez no ficheiro do ERP (foi usada a primeira linha).' },
+  iguais: { t: '✅ Certos', d: 'Existem nos dois lados, com a mesma data (e o mesmo Type, se comparado).' },
+};
+
+function renderErp() {
+  const r = ERP.res;
+  if (!r) return;
+  const disc = r.diferentes.length + r.typeDif.length + r.soErp.length + r.soPlataforma.length + r.semData.length + r.duplicados.length;
+  const kpi = (cls, emo, lbl, val, sub) => `<div class="kpi ${cls}"><div class="kpi-topo"><span class="kpi-ico">${emo}</span><span class="lbl">${lbl}</span></div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+  $('#erp-kpis').innerHTML =
+    kpi(disc ? 'bad' : 'ok', disc ? '⚠️' : '✅', 'Discrepâncias', disc, `${r.total} linhas no ERP · ${S.subs.length} na plataforma`) +
+    kpi('warn', '📅', 'Datas diferentes', r.diferentes.length, (r.semData.length ? `+ ${r.semData.length} com data ilegível · ` : '') + `${r.typeDif.length} com Type diferente`) +
+    kpi('late', '➕', 'Só no ERP', r.soErp.length, 'não existem na plataforma') +
+    kpi('off', '➖', 'Só na plataforma', r.soPlataforma.length, $('#erp-incl-arq').checked ? 'inclui cancelados e arquivados' : 'sem cancelados nem arquivados') +
+    kpi('ok', '✅', 'Certos', r.iguais.length, 'data igual nos dois');
+
+  // Code (IDs que não começam por 00:1A)
+  const cc = $('#erp-code-card');
+  if (r.code.length) {
+    cc.classList.remove('hidden');
+    cc.innerHTML = `<div class="card-head"><h2>🏷️ Code a guardar</h2><span class="muted">IDs que não começam por 00:1A</span></div>
+      <p class="muted" style="margin:0 0 10px">${r.code.length} subscritor${r.code.length === 1 ? '' : 'es'} com um Code do ERP que ainda não está guardado (ou é diferente): ${r.code.slice(0, 8).map((x) => `<b>${esc(x.id)}</b> → ${esc(x.codeGuardar)}${x.s.erp_code ? ` <span class="muted small">(atual: ${esc(x.s.erp_code)})</span>` : ''}`).join(', ')}${r.code.length > 8 ? ` e mais ${r.code.length - 8}` : ''}.</p>
+      <button class="btn primary" id="erp-guardar-code" type="button">Guardar Code em ${r.code.length} subscritor${r.code.length === 1 ? '' : 'es'}</button>`;
+  } else cc.classList.add('hidden');
+
+  $('#erp-grupos').innerHTML = Object.entries(ERP_GRUPOS).map(([k, g]) => `<button type="button" data-g="${k}" aria-pressed="${ERP.grupo === k}">${g.t} (${r[k].length})</button>`).join('');
+  $('#erp-grupo-txt').textContent = ERP_GRUPOS[ERP.grupo].d;
+  const lista = r[ERP.grupo];
+  const linhaSub = (x) => x.s ? `<span class="nome" data-editar="${x.s.id}">${chipType(x.s.type)} ${esc(x.id)}</span>` : `<b>${esc(x.id)}</b>`;
+  const difTxt = (x) => x.dif == null ? '<span class="muted">sem data na plataforma</span>' : `<b style="color:${x.dif > 0 ? 'var(--ok)' : 'var(--bad)'}">${x.dif > 0 ? '+' : ''}${x.dif} dias</b> <span class="muted small">${x.dif > 0 ? 'ERP mais tarde' : 'ERP mais cedo'}</span>`;
+  $('#erp-tabela').innerHTML = `<thead><tr><th>ID</th><th>Owner</th><th>Estado</th><th>Payment Due (plataforma)</th><th>Data no ERP</th><th>Diferença</th><th>Type (plataforma → ERP)</th><th>Code ERP</th><th>Linha</th></tr></thead>
+    <tbody>${lista.slice(0, 1000).map((x) => `<tr${x.s ? estiloType(x.s.type) : ''}>
+        <td class="c-id" data-label="ID">${linhaSub(x)}${x.s && !x.mac && x.s.erp_code && x.s.erp_code === (x.erpCode || x.id) ? ' <span class="badge ativo" title="Code já guardado">Code ✓</span>' : ''}</td>
+        <td data-label="Owner">${x.s?.owner ? esc(x.s.owner) : '—'}</td>
+        <td data-label="Estado">${x.s ? badge(x.s.status) : '<span class="badge desligado">não existe</span>'}</td>
+        <td data-label="Payment Due (plataforma)">${x.s ? fmtData(x.s.payment_due_date) : '—'}</td>
+        <td data-label="Data no ERP">${x.data ? fmtData(x.data) : (x.linhaFich ? '<span class="muted">ilegível</span>' : '—')}</td>
+        <td data-label="Diferença">${ERP.grupo === 'diferentes' ? difTxt(x) : '—'}</td>
+        <td data-label="Type (plataforma → ERP)">${x.s ? chipType(x.s.type) || '—' : '—'}${x.erpType ? ` → ${x.s && x.erpType.toUpperCase() !== String(x.s.type || '').toUpperCase() ? `<b style="color:var(--bad)">${esc(x.erpType)}</b>` : esc(x.erpType)}` : ''}</td>
+        <td data-label="Code ERP">${x.erpCode ? esc(x.erpCode) : '—'}${x.mac && x.erpCode ? ' <span class="muted small">(ID 00:1A: não guardado)</span>' : ''}</td>
+        <td data-label="Linha">${x.linhaFich || x.linha || '—'}</td></tr>`).join('')
+      || '<tr><td colspan="9" class="vazio">Nada neste grupo. 👌</td></tr>'}</tbody>`;
+}
+
+$('#erp-grupos').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-g]');
+  if (!b) return;
+  ERP.grupo = b.dataset.g; renderErp();
+});
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#erp-guardar-code')) return;
+  const alvo = ERP.res?.code || [];
+  if (!alvo.length) return;
+  const ok = await confirmar('Guardar Code', `Guardar o <b>Code</b> do ERP em <b>${alvo.length}</b> subscritor(es) (só IDs que não começam por 00:1A)? Fica registado na Auditoria.`, 'Guardar');
+  if (!ok) return;
+  e.target.disabled = true;
+  let erros = 0;
+  for (let i = 0; i < alvo.length; i += 20) {
+    const lote = alvo.slice(i, i + 20);
+    const rs = await Promise.all(lote.map((x) => sb.from('subscribers').update({ erp_code: x.codeGuardar }).eq('id', x.s.id)));
+    erros += rs.filter((r) => r.error).length;
+  }
+  toast(erros ? `Code guardado com ${erros} erro(s). Confirma que correste a migração 015.` : `Code guardado em ${alvo.length} subscritor(es).`, !!erros);
+  await carregar();
+  $('#erp-comparar').click();   // volta a comparar com os dados atualizados
+});
+$('#erp-exportar').addEventListener('click', () => {
+  const r = ERP.res;
+  if (!r) return;
+  const cel = (v) => { const t = String(v ?? ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const linhas = [['Grupo', 'ID', 'Owner', 'Estado', 'PaymentDueDate (plataforma)', 'Data ERP', 'Diferença (dias)', 'Type plataforma', 'Type ERP', 'Code plataforma', 'Code ERP', 'Linha no ficheiro'].join(';')];
+  for (const k of ['diferentes', 'typeDif', 'semData', 'soErp', 'soPlataforma', 'duplicados']) {
+    for (const x of r[k]) linhas.push([ERP_GRUPOS[k].t.replace(/^\S+\s/, ''), x.id, x.s?.owner || '', x.s ? ESTADOS[x.s.status] : '', x.s ? fmtData(x.s.payment_due_date) : '', x.data ? fmtData(x.data) : '', x.dif ?? '', x.s?.type || '', x.erpType || '', x.s?.erp_code || '', x.erpCode || '', x.linhaFich || x.linha || ''].map(cel).join(';'));
+  }
+  const blob = new Blob(['\uFEFF' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `discrepancias-erp-${hojeISO()}.csv`; a.click(); URL.revokeObjectURL(a.href);
+});
+
 // ---------------------------------------------------------------- calendário de vencimentos
 let calMes = hojeISO().slice(0, 7), calDia = null;
 function renderCalendario() {
@@ -978,7 +1141,7 @@ function filtrados() {
   return S.subs
     .filter((s) => (!est || (est === '__correntes' ? s.status !== 'cancelado' && s.status !== 'arquivado' : s.status === est)) && (!ow || s.owner === ow) && (!ty || s.type === ty) && (!hw || s.hw === hw)
       && (!rv || (rv === '__sem' ? !s.reseller_id : s.reseller_id === rv)))
-    .filter((s) => !q || [s.code, s.owner, s.type, s.hw, s.notes, s.reseller_name].some((v) => String(v ?? '').toLowerCase().includes(q)))
+    .filter((s) => !q || [s.code, s.erp_code, s.owner, s.type, s.hw, s.notes, s.reseller_name].some((v) => String(v ?? '').toLowerCase().includes(q)))
     .sort((a, b) => {
       let x = a[campo], y = b[campo];
       if (numericos.includes(campo)) { x = x ?? -1e9; y = y ?? -1e9; return (Number(x) - Number(y)) * (asc ? 1 : -1); }
@@ -1091,6 +1254,7 @@ async function abrirSub(id, opc = {}) {
   const corpo = abrirModal(s ? titulo(s) : 'Novo subscritor', `
     <form class="form" id="form-sub">
       <label>ID *<input name="code" required value="${esc(v.code)}"></label>
+      <label>Code (ERP)<input name="erp_code" value="${esc(v.erp_code)}" placeholder="—"></label>
       <label>Owner<input name="owner" list="dl-owner" value="${esc(v.owner)}">${datalist('dl-owner', 'owner')}</label>
       <label>Type${campoType(v.type)}</label>
       <label>HW${campoHW(v.hw)}</label>
@@ -1132,6 +1296,7 @@ async function abrirSub(id, opc = {}) {
     const reg = {
       code: t('code'),
       owner: t('owner'),
+      erp_code: t('erp_code'),
       type: t('type'),
       hw: t('hw'),
       periodicity: f.get('periodicity'),
@@ -1387,7 +1552,7 @@ function abrirRenovar(id) {
 // ---------------------------------------------------------------- exportar
 $('#btn-exportar').addEventListener('click', () => {
   const cols = [
-    ['ID', 'code'], ['PaymentDueDate', 'payment_due_date'], ['LastPaymentDate', 'last_payment_date'], ['Value', 'value'],
+    ['ID', 'code'], ['Code', 'erp_code'], ['PaymentDueDate', 'payment_due_date'], ['LastPaymentDate', 'last_payment_date'], ['Value', 'value'],
     ['Commission', 'commission'], ['MonthlyCost', 'monthly_cost'], ['NetYear', 'net_year'], ['Owner', 'owner'] ['Type', 'type'], ['HW', 'hw'], ['Periodicity', 'periodicity'],
     ['Status', 'status'], ['DaysLeft', 'days_left'], ['Notes', 'notes'],
   ];
@@ -1458,7 +1623,7 @@ $('#ficheiro').addEventListener('change', async (e) => {
   if (!file) return;
   try {
     const XLSX = await import(XLSX_URL);
-    const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+    const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true, raw: /\.csv$/i.test(file.name) })   // CSV: texto tal como está (datas dd/mm/aaaa, sem interpretação americana);
     const ws = wb.Sheets[wb.SheetNames[0]];
     const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
     const [cab = [], ...linhas] = rows;
@@ -1765,7 +1930,7 @@ const CAMPO = {
   code: 'ID', payment_due_date: 'PaymentDueDate', last_payment_date: 'LastPaymentDate', value: 'Value', commission: 'Commission',
   owner: 'Owner', type: 'Type', hw: 'HW', periodicity: 'Avença', active: 'Ativo', keep_active: 'Manter ligado', keep_active_until: 'Manter ligado até',
   notes: 'Notas', last_notified_at: 'Aviso copiado em', monthly_cost: 'Custo mensal',
-  reseller_id: 'Revendedor', commission_paid: 'Comissão paga', commission_paid_at: 'Comissão paga em', reseller: 'Revendedor',
+  erp_code: 'Code', reseller_id: 'Revendedor', commission_paid: 'Comissão paga', commission_paid_at: 'Comissão paga em', reseller: 'Revendedor',
   payment_date: 'Data do pagamento', period_start: 'Início do período', period_end: 'Fim do período', paid: 'Pago', payment_method: 'Método',
 };
 function valorAud(k, v) {

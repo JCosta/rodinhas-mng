@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=202611301430">
+  <link rel="stylesheet" href="styles.css?v=202612031442">
 </head>
 <body>
   <!-- Login -->
@@ -84,6 +84,7 @@
         <button data-tab="financeiro" class="tab">Financeiro</button>
         <button data-tab="revendedores" class="tab">Revendedores</button>
         <button data-tab="importar" class="tab">Importar</button>
+        <button data-tab="erp" class="tab">Comparar ERP</button>
         <button data-tab="config" class="tab">Configuração</button>
         <button data-tab="auditoria" class="tab">Auditoria</button>
       </nav>
@@ -151,6 +152,37 @@
         <div class="card">
           <div class="card-head"><h2 id="cal-lista-titulo"></h2><span class="muted">toca num dia para filtrar</span></div>
           <div id="cal-lista"></div>
+        </div>
+      </section>
+
+      <!-- Comparar ERP -->
+      <section id="tab-erp" class="tab-panel hidden">
+        <div class="card">
+          <h2>🔎 Comparar com o ERP</h2>
+          <p class="muted">Carrega a exportação do ERP (<b>.xlsx</b>, <b>.xls</b> ou <b>.csv</b>) com as colunas <b>ID</b>, <b>Code</b>, <b>Type</b> e <b>PaymentDueDate</b>. A app compara a data e o Type com os da plataforma e mostra o que não bate certo, nos dois sentidos. A comparação <b>não altera</b> datas nem Types. Quando o ID <b>não</b> começa por 00:1A, podes guardar o <b>Code</b> do ERP no subscritor.</p>
+          <input id="erp-ficheiro" type="file" accept=".xlsx,.xls,.csv">
+          <div id="erp-mapa" class="hidden">
+            <div class="mapa" style="margin-top:14px">
+              <label>Coluna do ID *<select id="erp-col-id"></select></label>
+              <label>Coluna da data (PaymentDueDate) *<select id="erp-col-data"></select></label>
+              <label>Coluna do Code<select id="erp-col-code"></select></label>
+              <label>Coluna do Type<select id="erp-col-type"></select></label>
+              <label class="check" style="align-self:end"><input type="checkbox" id="erp-incl-arq"> Incluir cancelados e arquivados em "só na plataforma"</label>
+            </div>
+            <div class="row"><button id="erp-comparar" class="btn primary" type="button">Comparar</button><span class="muted small" id="erp-info"></span></div>
+          </div>
+        </div>
+        <div id="erp-resultado" class="hidden">
+          <div class="kpis" id="erp-kpis"></div>
+          <div class="card" id="erp-code-card"></div>
+          <div class="card">
+            <div class="card-head">
+              <div class="seg" role="group" aria-label="Grupo" id="erp-grupos"></div>
+              <button id="erp-exportar" class="btn ghost sm" type="button">Exportar discrepâncias (CSV)</button>
+            </div>
+            <p class="muted small" id="erp-grupo-txt" style="margin:0 0 10px"></p>
+            <div class="scroll" style="border:none;max-height:none"><table class="tabela cartoes" id="erp-tabela"></table></div>
+          </div>
         </div>
       </section>
 
@@ -387,6 +419,6 @@
   <div id="toast" class="toast hidden"></div>
   <div id="toast-desfazer" class="toast desfazer hidden" role="status"></div>
 
-  <script type="module" src="app.js?v=202611301430"></script>
+  <script type="module" src="app.js?v=202612031442"></script>
 </body>
 </html>

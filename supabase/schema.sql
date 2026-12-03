@@ -21,6 +21,7 @@ create table if not exists public.subscribers (
   active             boolean not null default true, -- false = cancelou
   keep_active        boolean not null default false, -- true = continua ligado apesar do pagamento em atraso
   keep_active_until  date,                          -- prazo da tolerância (vazio = sem prazo); depois volta a desligado
+  erp_code           text,                          -- "Code": identificador vindo do ERP (IDs que não começam por 00:1A)
   notes              text,
   created_at         timestamptz not null default now(),
   updated_at         timestamptz not null default now(),
