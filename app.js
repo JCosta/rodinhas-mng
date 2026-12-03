@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031442';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031446';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -818,7 +818,7 @@ function abrirRevendedor(r) {
 // ---------------------------------------------------------------- comparação com o ERP
 // Liga cada linha do ERP ao subscritor pelo ID e compara a data com o Payment Due Date.
 // IDs que começam por 00:1A: só comparação. Outros IDs: podem ser guardados como "Code" (erp_code).
-const ERP = { cab: [], linhas: [], res: null, grupo: 'diferentes' };
+const ERP = { cab: [], linhas: [], res: null, grupo: 'diferentes', sel: new Set() };
 const normId = (v) => String(v ?? '').trim().toUpperCase();
 const ehMac1A = (id) => /^00[:\-]?1A/i.test(String(id).trim());
 
@@ -887,6 +887,7 @@ $('#erp-comparar').addEventListener('click', () => {
     .map((s) => ({ id: s.code, s, data: null }));
   res.diferentes.sort((a, b) => Math.abs(b.dif ?? 1e9) - Math.abs(a.dif ?? 1e9));
   ERP.res = res;
+  ERP.sel.clear();
   ERP.grupo = res.diferentes.length ? 'diferentes' : res.soErp.length ? 'soErp' : res.soPlataforma.length ? 'soPlataforma' : 'iguais';
   renderErp();
   $('#erp-resultado').classList.remove('hidden');
@@ -927,10 +928,26 @@ function renderErp() {
   $('#erp-grupos').innerHTML = Object.entries(ERP_GRUPOS).map(([k, g]) => `<button type="button" data-g="${k}" aria-pressed="${ERP.grupo === k}">${g.t} (${r[k].length})</button>`).join('');
   $('#erp-grupo-txt').textContent = ERP_GRUPOS[ERP.grupo].d;
   const lista = r[ERP.grupo];
+  const comAcoes = ERP.grupo === 'soErp' || ERP.grupo === 'soPlataforma';
+  const chave = (x) => (x.s ? x.s.id : 'erp:' + x.id);
+  for (const k of [...ERP.sel]) if (!lista.some((x) => chave(x) === k)) ERP.sel.delete(k);
+  const nSel = ERP.sel.size;
+  const podeSelBarra = (x) => !(ERP.grupo === 'soPlataforma' && x.s?.status === 'arquivado');
+  const barra = !comAcoes ? '' : ERP.grupo === 'soErp'
+    ? `<div class="erp-barra"><span class="muted small">${nSel ? `${nSel} selecionado${nSel === 1 ? '' : 's'}` : 'Seleciona IDs para adicionar vários de uma vez, ou usa "Adicionar" em cada linha.'}</span>
+        <button class="btn sm ghost" type="button" data-erp-acao="todos">${nSel && nSel === lista.length ? 'Limpar seleção' : 'Selecionar todos'}</button>
+        <button class="btn sm primary" type="button" data-erp-acao="adicionar" ${nSel ? '' : 'disabled'}>➕ Adicionar ${nSel || ''} como subscritor${nSel === 1 ? '' : 'es'}</button></div>`
+    : `<div class="erp-barra"><span class="muted small">${nSel ? `${nSel} selecionado${nSel === 1 ? '' : 's'}` : 'Seleciona subscritores para arquivar ou apagar vários de uma vez.'}</span>
+        <button class="btn sm ghost" type="button" data-erp-acao="todos">${nSel && nSel === lista.filter(podeSelBarra).length ? 'Limpar seleção' : 'Selecionar todos'}</button>
+        <button class="btn sm" type="button" data-erp-acao="arquivar" ${nSel ? '' : 'disabled'}>🗄️ Arquivar ${nSel || ''}</button>
+        <button class="btn sm danger" type="button" data-erp-acao="apagar" ${nSel ? '' : 'disabled'}>Apagar ${nSel || ''}</button></div>`;
+  $('#erp-acoes').innerHTML = barra;
   const linhaSub = (x) => x.s ? `<span class="nome" data-editar="${x.s.id}">${chipType(x.s.type)} ${esc(x.id)}</span>` : `<b>${esc(x.id)}</b>`;
   const difTxt = (x) => x.dif == null ? '<span class="muted">sem data na plataforma</span>' : `<b style="color:${x.dif > 0 ? 'var(--ok)' : 'var(--bad)'}">${x.dif > 0 ? '+' : ''}${x.dif} dias</b> <span class="muted small">${x.dif > 0 ? 'ERP mais tarde' : 'ERP mais cedo'}</span>`;
-  $('#erp-tabela').innerHTML = `<thead><tr><th>ID</th><th>Owner</th><th>Estado</th><th>Payment Due (plataforma)</th><th>Data no ERP</th><th>Diferença</th><th>Type (plataforma → ERP)</th><th>Code ERP</th><th>Linha</th></tr></thead>
-    <tbody>${lista.slice(0, 1000).map((x) => `<tr${x.s ? estiloType(x.s.type) : ''}>
+  const podeSel = (x) => comAcoes && !(ERP.grupo === 'soPlataforma' && x.s?.status === 'arquivado');
+  $('#erp-tabela').innerHTML = `<thead><tr>${comAcoes ? `<th class="sel"><input type="checkbox" id="erp-sel-todos" ${lista.length && lista.filter(podeSel).every((x) => ERP.sel.has(chave(x))) ? 'checked' : ''}></th>` : ''}<th>ID</th><th>Owner</th><th>Estado</th><th>Payment Due (plataforma)</th><th>Data no ERP</th><th>Diferença</th><th>Type (plataforma → ERP)</th><th>Code ERP</th><th>Linha</th>${comAcoes ? '<th></th>' : ''}</tr></thead>
+    <tbody>${lista.slice(0, 1000).map((x) => `<tr${x.s ? estiloType(x.s.type) : ''} class="${ERP.sel.has(chave(x)) ? 'selecionado' : ''}">
+        ${comAcoes ? `<td class="sel">${podeSel(x) ? `<input type="checkbox" data-erp-sel="${esc(chave(x))}" ${ERP.sel.has(chave(x)) ? 'checked' : ''}>` : ''}</td>` : ''}
         <td class="c-id" data-label="ID">${linhaSub(x)}${x.s && !x.mac && x.s.erp_code && x.s.erp_code === (x.erpCode || x.id) ? ' <span class="badge ativo" title="Code já guardado">Code ✓</span>' : ''}</td>
         <td data-label="Owner">${x.s?.owner ? esc(x.s.owner) : '—'}</td>
         <td data-label="Estado">${x.s ? badge(x.s.status) : '<span class="badge desligado">não existe</span>'}</td>
@@ -939,15 +956,97 @@ function renderErp() {
         <td data-label="Diferença">${ERP.grupo === 'diferentes' ? difTxt(x) : '—'}</td>
         <td data-label="Type (plataforma → ERP)">${x.s ? chipType(x.s.type) || '—' : '—'}${x.erpType ? ` → ${x.s && x.erpType.toUpperCase() !== String(x.s.type || '').toUpperCase() ? `<b style="color:var(--bad)">${esc(x.erpType)}</b>` : esc(x.erpType)}` : ''}</td>
         <td data-label="Code ERP">${x.erpCode ? esc(x.erpCode) : '—'}${x.mac && x.erpCode ? ' <span class="muted small">(ID 00:1A: não guardado)</span>' : ''}</td>
-        <td data-label="Linha">${x.linhaFich || x.linha || '—'}</td></tr>`).join('')
-      || '<tr><td colspan="9" class="vazio">Nada neste grupo. 👌</td></tr>'}</tbody>`;
+        <td data-label="Linha">${x.linhaFich || x.linha || '—'}</td>
+        ${comAcoes ? `<td class="c-acoes"><div class="acoes">${ERP.grupo === 'soErp'
+          ? `<button class="btn sm" type="button" data-erp-add="${esc(x.id)}">➕ Adicionar</button>`
+          : x.s.status === 'arquivado' ? '<span class="muted small">já arquivado</span>'
+          : `<button class="btn sm ghost" type="button" data-erp-arq="${x.s.id}">Arquivar</button><button class="btn sm ghost danger" type="button" data-erp-del="${x.s.id}">Apagar</button>`}</div></td>` : ''}</tr>`).join('')
+      || '<tr><td colspan="11" class="vazio">Nada neste grupo. 👌</td></tr>'}</tbody>`;
 }
 
 $('#erp-grupos').addEventListener('click', (e) => {
   const b = e.target.closest('[data-g]');
   if (!b) return;
-  ERP.grupo = b.dataset.g; renderErp();
+  ERP.grupo = b.dataset.g; ERP.sel.clear(); renderErp();
 });
+
+// ---------- ações: adicionar (só no ERP) / arquivar ou apagar (só na plataforma)
+const typeConfigurado = (t) => (t && S.custos.some((c) => c.type.toUpperCase() === t.toUpperCase()) ? S.custos.find((c) => c.type.toUpperCase() === t.toUpperCase()).type : null);
+function dadosNovoDoErp(x) {
+  return {
+    code: x.id,
+    payment_due_date: x.data || null,
+    type: typeConfigurado(x.erpType),
+    erp_code: x.mac ? null : (x.erpCode || null),
+    last_payment_date: null,
+  };
+}
+$('#erp-tabela').addEventListener('change', (e) => {
+  if (e.target.id === 'erp-sel-todos') {
+    const lista = ERP.res[ERP.grupo].filter((x) => !(ERP.grupo === 'soPlataforma' && x.s?.status === 'arquivado'));
+    lista.forEach((x) => { const k = x.s ? x.s.id : 'erp:' + x.id; e.target.checked ? ERP.sel.add(k) : ERP.sel.delete(k); });
+  }
+  const cb = e.target.closest('[data-erp-sel]');
+  if (cb) cb.checked ? ERP.sel.add(cb.dataset.erpSel) : ERP.sel.delete(cb.dataset.erpSel);
+  renderErp();
+});
+$('#erp-tabela').addEventListener('click', (e) => {
+  const add = e.target.closest('[data-erp-add]'), arq = e.target.closest('[data-erp-arq]'), del = e.target.closest('[data-erp-del]');
+  if (add) {
+    const x = ERP.res.soErp.find((y) => y.id === add.dataset.erpAdd);
+    if (x) abrirSub(null, { pref: dadosNovoDoErp(x) });
+  }
+  if (arq) erpArquivar([arq.dataset.erpArq]);
+  if (del) erpApagar([del.dataset.erpDel]);
+});
+$('#erp-acoes').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-erp-acao]');
+  if (!b) return;
+  if (b.dataset.erpAcao === 'todos') {
+    const lista = ERP.res[ERP.grupo].filter((x) => !(ERP.grupo === 'soPlataforma' && x.s?.status === 'arquivado'));
+    const ks = lista.map((x) => (x.s ? x.s.id : 'erp:' + x.id));
+    const todos = ks.length && ks.every((k) => ERP.sel.has(k));
+    ks.forEach((k) => (todos ? ERP.sel.delete(k) : ERP.sel.add(k)));
+    return renderErp();
+  }
+  const ids = [...ERP.sel];
+  if (b.dataset.erpAcao === 'adicionar') erpAdicionar(ids.map((k) => ERP.res.soErp.find((x) => 'erp:' + x.id === k)).filter(Boolean));
+  if (b.dataset.erpAcao === 'arquivar') erpArquivar(ids);
+  if (b.dataset.erpAcao === 'apagar') erpApagar(ids);
+});
+async function erpAdicionar(linhas) {
+  if (!linhas.length) return;
+  const semType = linhas.filter((x) => x.erpType && !typeConfigurado(x.erpType)).length;
+  const ok = await confirmar('Adicionar subscritores', `Criar <b>${linhas.length}</b> subscritor(es) a partir do ERP, com ID, Payment Due Date${linhas.some((x) => !x.mac && x.erpCode) ? ', Code' : ''} e Type?<br>
+    <span class="muted small">Ficam semestrais e com Value 0 — completa depois no Editar.${semType ? ` ${semType} com Type não configurado ficam sem Type.` : ''}</span>`, 'Adicionar');
+  if (!ok) return;
+  const { error } = await sb.from('subscribers').insert(linhas.map(dadosNovoDoErp));
+  if (error) return toast('Erro ao adicionar: ' + (error.code === '23505' ? 'algum destes IDs já existe.' : error.message), true);
+  toast(`${linhas.length} subscritor(es) adicionado(s).`);
+  await carregar(); $('#erp-comparar').click();
+}
+async function erpArquivar(ids) {
+  const alvo = S.subs.filter((s) => ids.includes(s.id));
+  if (!alvo.length) return;
+  const ok = await confirmar('Arquivar', `Arquivar <b>${alvo.length}</b> subscritor(es) que não existem no ERP? ${alvo.slice(0, 8).map((s) => `<b>${esc(s.code)}</b>`).join(', ')}${alvo.length > 8 ? '…' : ''}<br>
+    <span class="muted small">O Payment Due Date fica vazio: saem das listas ativas, mantêm o histórico e podem ser reativados a qualquer altura.</span>`, 'Arquivar');
+  if (!ok) return;
+  const { error } = await sb.from('subscribers').update({ payment_due_date: null, keep_active: false, keep_active_until: null }).in('id', alvo.map((s) => s.id));
+  if (error) return toast('Erro ao arquivar: ' + error.message, true);
+  toast(`${alvo.length} subscritor(es) arquivado(s).`);
+  await carregar(); $('#erp-comparar').click();
+}
+async function erpApagar(ids) {
+  const alvo = S.subs.filter((s) => ids.includes(s.id));
+  if (!alvo.length) return;
+  const ok = await confirmar('Apagar', `Apagar <b>${alvo.length}</b> subscritor(es) e todo o histórico de pagamentos? ${alvo.slice(0, 8).map((s) => `<b>${esc(s.code)}</b>`).join(', ')}${alvo.length > 8 ? '…' : ''}<br>
+    <span class="muted small">Não pode ser desfeito (fica registado na Auditoria). Se só queres tirá-los das listas, usa <b>Arquivar</b>.</span>`, 'Apagar');
+  if (!ok) return;
+  const { error } = await sb.from('subscribers').delete().in('id', alvo.map((s) => s.id));
+  if (error) return toast('Erro ao apagar: ' + error.message, true);
+  toast(`${alvo.length} subscritor(es) apagado(s).`);
+  await carregar(); $('#erp-comparar').click();
+}
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('#erp-guardar-code')) return;
   const alvo = ERP.res?.code || [];
@@ -1249,9 +1348,9 @@ const datalist = (id, campo) => `<datalist id="${id}">${unicos(campo).map((o) =>
 
 async function abrirSub(id, opc = {}) {
   const s = id ? S.subs.find((x) => x.id === id) : null;
-  const v = s ?? { periodicity: 'semestral', value: '', commission: '', payment_due_date: proximoVenc(hojeISO(), 'semestral'), last_payment_date: hojeISO(), active: true };
+  const v = s ?? { periodicity: 'semestral', value: '', commission: '', payment_due_date: proximoVenc(hojeISO(), 'semestral'), last_payment_date: hojeISO(), active: true, ...(opc.pref || {}) };
 
-  const corpo = abrirModal(s ? titulo(s) : 'Novo subscritor', `
+  const corpo = abrirModal(s ? titulo(s) : opc.pref ? 'Novo subscritor (a partir do ERP)' : 'Novo subscritor', `
     <form class="form" id="form-sub">
       <label>ID *<input name="code" required value="${esc(v.code)}"></label>
       <label>Code (ERP)<input name="erp_code" value="${esc(v.erp_code)}" placeholder="—"></label>
@@ -1317,7 +1416,8 @@ async function abrirSub(id, opc = {}) {
     }
     fecharModal();
     toast(s ? 'Subscritor atualizado.' : 'Subscritor criado.');
-    carregar();
+    await carregar();
+    if (opc.pref && ERP.res) $('#erp-comparar').click();
   });
 
   if (!s) return;

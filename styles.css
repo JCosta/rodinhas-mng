@@ -426,6 +426,10 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 .rv-clientes-head h3 { margin: 0; }
 #rv-clientes tfoot td { font-size: 13px; }
 
+/* Comparar ERP: barra de ações */
+.erp-barra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; padding: 8px 10px; background: var(--hover); border-radius: 10px; }
+.erp-barra .muted { flex: 1; min-width: 180px; }
+
 /* Indicadores */
 .kpi { position: relative; overflow: hidden; border-radius: 14px; padding: 16px 16px 14px; transition: transform .15s, box-shadow .15s, border-color .15s; }
 .kpi::before { content: ""; position: absolute; left: 0; top: 0; right: 0; height: 3px; background: var(--kc, var(--line)); }
@@ -568,7 +572,10 @@ html { -webkit-text-size-adjust: 100%; }
   #rv-comissoes td.sel { position: absolute; top: 12px; right: 12px; padding: 0; }
   #rv-comissoes td.c-id, #rv-comissoes td.c-acoes { grid-column: 1 / -1; }
   #rv-clientes td.c-id, #rv-clientes td.c-owner { grid-column: 1 / -1; }
-  #erp-tabela td.c-id { grid-column: 1 / -1; }
+  #erp-tabela td.c-id, #erp-tabela td.c-acoes { grid-column: 1 / -1; }
+  #erp-tabela td.sel { position: absolute; top: 12px; right: 12px; padding: 0; }
+  #erp-tabela .acoes .btn { flex: 1; }
+  .erp-barra .btn { flex: 1; }
   #erp-grupos { flex-wrap: wrap; }
   #tab-erp .card-head { flex-direction: column; align-items: stretch; gap: 8px; }
   #rv-clientes td.c-estado { position: absolute; top: 12px; right: 12px; }
