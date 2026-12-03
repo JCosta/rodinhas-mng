@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=202612031513">
+  <link rel="stylesheet" href="styles.css?v=202612031743">
 </head>
 <body>
   <!-- Login -->
@@ -276,6 +276,10 @@
           <select id="f-reseller"><option value="">Todos os revendedores</option></select>
           <span class="spacer"></span>
           <button id="btn-apagar-sel" class="btn danger hidden">Apagar selecionados</button>
+          <div class="colunas-wrap">
+            <button id="btn-colunas" class="btn ghost" type="button" aria-haspopup="true" aria-expanded="false">Colunas ▾</button>
+            <div id="menu-colunas" class="menu-colunas hidden" role="menu"></div>
+          </div>
           <button id="btn-exportar" class="btn ghost">Exportar CSV</button>
           <button id="btn-novo" class="btn primary">+ Novo subscritor</button>
         </div>
@@ -284,17 +288,18 @@
             <thead><tr>
               <th class="sel"><input type="checkbox" id="sel-todos" title="Selecionar todos os visíveis"></th>
               <th data-sort="code">ID</th>
+              <th data-sort="erp_code" class="col-code">Code</th>
               <th data-sort="owner">Owner</th>
-              <th data-sort="reseller_name">Revendedor</th>
-              <th data-sort="type">Type</th>
-              <th data-sort="hw">HW</th>
-              <th data-sort="periodicity">Avença</th>
-              <th data-sort="value" class="num">Value</th>
-              <th data-sort="commission" class="num">Commission</th>
-              <th data-sort="net_year" class="num" title="Value − Commission − custo do Type, por ano">Lucro/ano</th>
-              <th data-sort="last_payment_date">Last Payment</th>
-              <th data-sort="payment_due_date">Payment Due</th>
-              <th data-sort="days_left" class="num">Dias</th>
+              <th data-sort="reseller_name" class="col-reseller">Revendedor</th>
+              <th data-sort="type" class="col-type">Type</th>
+              <th data-sort="hw" class="col-hw">HW</th>
+              <th data-sort="periodicity" class="col-periodicity">Avença</th>
+              <th data-sort="value" class="num col-value">Value</th>
+              <th data-sort="commission" class="num col-commission">Commission</th>
+              <th data-sort="net_year" class="num col-net" title="Value − Commission − custo do Type, por ano">Lucro/ano</th>
+              <th data-sort="last_payment_date" class="col-last">Last Payment</th>
+              <th data-sort="payment_due_date" class="col-due">Payment Due</th>
+              <th data-sort="days_left" class="num col-dias">Dias</th>
               <th>Estado</th>
               <th></th>
             </tr></thead>
@@ -428,6 +433,6 @@
   <div id="toast" class="toast hidden"></div>
   <div id="toast-desfazer" class="toast desfazer hidden" role="status"></div>
 
-  <script type="module" src="app.js?v=202612031513"></script>
+  <script type="module" src="app.js?v=202612031743"></script>
 </body>
 </html>

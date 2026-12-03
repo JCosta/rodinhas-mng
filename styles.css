@@ -429,6 +429,25 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 #erp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #erp-grupos { flex-wrap: wrap; }
 #tab-erp .card-head { align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+/* Subscritores: escolher colunas */
+.colunas-wrap { position: relative; }
+.menu-colunas { position: absolute; left: 0; top: calc(100% + 6px); z-index: 10; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px; min-width: 200px; display: grid; gap: 6px; box-shadow: 0 12px 30px -12px rgba(16,24,40,.35); }
+.menu-colunas .check { font-size: 14px; color: var(--text); }
+.tabela.esconde-code .col-code{ display: none !important; }
+.tabela.esconde-reseller .col-reseller{ display: none !important; }
+.tabela.esconde-type .col-type{ display: none !important; }
+.tabela.esconde-hw .col-hw{ display: none !important; }
+.tabela.esconde-periodicity .col-periodicity{ display: none !important; }
+.tabela.esconde-value .col-value{ display: none !important; }
+.tabela.esconde-commission .col-commission{ display: none !important; }
+.tabela.esconde-net .col-net{ display: none !important; }
+.tabela.esconde-last .col-last{ display: none !important; }
+.tabela.esconde-due .col-due{ display: none !important; }
+.tabela.esconde-dias .col-dias{ display: none !important; }
+#erp-tabela th[data-esort] { cursor: pointer; user-select: none; }
+#erp-tabela th[data-esort]:hover { color: var(--text); }
+
 /* Comparar ERP: topo do resultado */
 .erp-topo { position: sticky; top: 58px; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; box-shadow: 0 6px 16px -12px rgba(16,24,40,.35); }

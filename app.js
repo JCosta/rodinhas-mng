@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031513';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031743';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -818,7 +818,19 @@ function abrirRevendedor(r) {
 // ---------------------------------------------------------------- comparação com o ERP
 // Liga cada linha do ERP ao subscritor pelo ID e compara a data com o Payment Due Date.
 // IDs que começam por 00:1A: só comparação. Outros IDs: podem ser guardados como "Code" (erp_code).
-const ERP = { cab: [], linhas: [], res: null, grupo: 'diferentes', sel: new Set() };
+const ERP = { cab: [], linhas: [], res: null, grupo: 'diferentes', sel: new Set(), sort: { campo: null, asc: true } };
+// valores para ordenar a tabela do comparador
+const ERP_ORD = {
+  id: (x) => String(x.id).toLowerCase(),
+  owner: (x) => String(x.s?.owner || '').toLowerCase(),
+  estado: (x) => (x.s ? ESTADOS[x.s.status] : 'zz não existe'),
+  due: (x) => x.s?.payment_due_date || '',
+  data: (x) => x.data || '',
+  dif: (x) => (x.dif ?? null),
+  type: (x) => `${x.s?.type || ''}|${x.erpType || ''}`,
+  code: (x) => String(x.erpCode || '').toLowerCase(),
+  linha: (x) => Number(x.linhaFich || x.linha || 0),
+};
 const normId = (v) => String(v ?? '').trim().toUpperCase();
 const ehMac1A = (id) => /^00[:\-]?1A/i.test(String(id).trim());
 
@@ -946,7 +958,18 @@ function renderErp() {
 
   $('#erp-grupos').innerHTML = Object.entries(ERP_GRUPOS).map(([k, g]) => `<button type="button" data-g="${k}" aria-pressed="${ERP.grupo === k}">${g.t} (${r[k].length})</button>`).join('');
   $('#erp-grupo-txt').textContent = ERP_GRUPOS[ERP.grupo].d;
-  const lista = r[ERP.grupo];
+  let lista = r[ERP.grupo];
+  if (ERP.sort.campo && ERP_ORD[ERP.sort.campo]) {
+    const f = ERP_ORD[ERP.sort.campo], dir = ERP.sort.asc ? 1 : -1;
+    lista = [...lista].sort((a, b) => {
+      const x = f(a), y = f(b);
+      if (x === null && y === null) return 0;
+      if (x === null) return 1;            // vazios sempre no fim
+      if (y === null) return -1;
+      if (typeof x === 'number') return (x - y) * dir;
+      return String(x).localeCompare(String(y), 'pt', { numeric: true }) * dir;
+    });
+  }
   const comAcoes = ERP.grupo === 'soErp' || ERP.grupo === 'soPlataforma';
   const chave = (x) => (x.s ? x.s.id : 'erp:' + x.id);
   for (const k of [...ERP.sel]) if (!lista.some((x) => chave(x) === k)) ERP.sel.delete(k);
@@ -964,7 +987,8 @@ function renderErp() {
   const linhaSub = (x) => x.s ? `<span class="nome" data-editar="${x.s.id}">${chipType(x.s.type)} ${esc(x.id)}</span>` : `<b>${esc(x.id)}</b>`;
   const difTxt = (x) => x.dif == null ? '<span class="muted">sem data na plataforma</span>' : `<b style="color:${x.dif > 0 ? 'var(--ok)' : 'var(--bad)'}">${x.dif > 0 ? '+' : ''}${x.dif} dias</b> <span class="muted small">${x.dif > 0 ? 'ERP mais tarde' : 'ERP mais cedo'}</span>`;
   const podeSel = (x) => comAcoes && !(ERP.grupo === 'soPlataforma' && x.s?.status === 'arquivado');
-  $('#erp-tabela').innerHTML = `<thead><tr>${comAcoes ? `<th class="sel"><input type="checkbox" id="erp-sel-todos" ${lista.length && lista.filter(podeSel).every((x) => ERP.sel.has(chave(x))) ? 'checked' : ''}></th>` : ''}<th>ID</th><th>Owner</th><th>Estado</th><th>Payment Due (plataforma)</th><th>Data no ERP</th><th>Diferença</th><th>Type (plataforma → ERP)</th><th>Code ERP</th><th>Linha</th>${comAcoes ? '<th></th>' : ''}</tr></thead>
+  $('#erp-tabela').innerHTML = `<thead><tr>${comAcoes ? `<th class="sel"><input type="checkbox" id="erp-sel-todos" ${lista.length && lista.filter(podeSel).every((x) => ERP.sel.has(chave(x))) ? 'checked' : ''}></th>` : ''}${[['id', 'ID'], ['owner', 'Owner'], ['estado', 'Estado'], ['due', 'Payment Due (plataforma)'], ['data', 'Data no ERP'], ['dif', 'Diferença'], ['type', 'Type (plataforma → ERP)'], ['code', 'Code ERP'], ['linha', 'Linha']]
+      .map(([k, n]) => `<th data-esort="${k}" class="${ERP.sort.campo === k ? 'sorted' + (ERP.sort.asc ? ' asc' : '') : ''}" title="Ordenar por ${n}">${n}</th>`).join('')}${comAcoes ? '<th></th>' : ''}</tr></thead>
     <tbody>${lista.slice(0, 1000).map((x) => `<tr${x.s ? estiloType(x.s.type) : ''} class="${ERP.sel.has(chave(x)) ? 'selecionado' : ''}">
         ${comAcoes ? `<td class="sel">${podeSel(x) ? `<input type="checkbox" data-erp-sel="${esc(chave(x))}" ${ERP.sel.has(chave(x)) ? 'checked' : ''}>` : ''}</td>` : ''}
         <td class="c-id" data-label="ID">${linhaSub(x)}${x.s && !x.mac && x.s.erp_code && x.s.erp_code === (x.erpCode || x.id) ? ' <span class="badge ativo" title="Code já guardado">Code ✓</span>' : ''}</td>
@@ -1043,6 +1067,12 @@ $('#erp-tabela').addEventListener('change', (e) => {
   renderErp();
 });
 $('#erp-tabela').addEventListener('click', (e) => {
+  const th = e.target.closest('th[data-esort]');
+  if (th) {
+    const k = th.dataset.esort;
+    ERP.sort = { campo: k, asc: ERP.sort.campo === k ? !ERP.sort.asc : true };
+    return renderErp();
+  }
   const add = e.target.closest('[data-erp-add]'), arq = e.target.closest('[data-erp-arq]'), del = e.target.closest('[data-erp-del]');
   if (add) {
     const x = ERP.res.soErp.find((y) => y.id === add.dataset.erpAdd);
@@ -1313,17 +1343,18 @@ function renderLista() {
   $('#tbody-clientes').innerHTML = lista.map((s) => `<tr class="${S.sel.has(s.id) ? 'selecionado' : ''}"${estiloType(s.type)}>
       <td class="sel"><input type="checkbox" data-sel="${s.id}" ${S.sel.has(s.id) ? 'checked' : ''}></td>
       <td class="c-id"><span class="nome" data-editar="${s.id}">${esc(s.code)}</span></td>
+      <td class="col-code" data-label="Code">${s.erp_code ? esc(s.erp_code) : '<span class="muted">—</span>'}</td>
       <td class="c-owner" data-label="Owner">${s.owner ? avatar(s.owner) + esc(s.owner) : ''}</td>
-      <td data-label="Revendedor">${esc(s.reseller_name || '—')}</td>
-      <td class="c-type" data-label="Type">${chipType(s.type)}</td>
-      <td data-label="HW">${esc(s.hw || '')}</td>
-      <td data-label="Avença">${PER[s.periodicity]}</td>
-      <td class="num" data-label="Value">${eur(s.value)}</td>
-      <td class="num" data-label="Commission">${eur(s.commission)}</td>
-      <td data-label="Lucro/ano" class="num ${Number(s.net_year) < 0 ? 'neg' : ''}" title="custo ${eur(s.monthly_cost)}/mês${s.type_sem_custo && s.type ? ' — Type sem custo definido' : ''}">${eur(s.net_year)}${s.type_sem_custo && s.type ? ' ⚠' : ''}</td>
-      <td data-label="Last Payment">${fmtData(s.last_payment_date)}</td>
-      <td data-label="Payment Due">${fmtData(s.payment_due_date)}${barraProg(s)}</td>
-      <td class="num" data-label="Dias">${s.status === 'cancelado' || s.days_left == null ? '—' : s.days_left}</td>
+      <td class="col-reseller" data-label="Revendedor">${esc(s.reseller_name || '—')}</td>
+      <td class="c-type col-type" data-label="Type">${chipType(s.type)}</td>
+      <td class="col-hw" data-label="HW">${esc(s.hw || '')}</td>
+      <td class="col-periodicity" data-label="Avença">${PER[s.periodicity]}</td>
+      <td class="num col-value" data-label="Value">${eur(s.value)}</td>
+      <td class="num col-commission" data-label="Commission">${eur(s.commission)}</td>
+      <td data-label="Lucro/ano" class="num col-net ${Number(s.net_year) < 0 ? 'neg' : ''}" title="custo ${eur(s.monthly_cost)}/mês${s.type_sem_custo && s.type ? ' — Type sem custo definido' : ''}">${eur(s.net_year)}${s.type_sem_custo && s.type ? ' ⚠' : ''}</td>
+      <td class="col-last" data-label="Last Payment">${fmtData(s.last_payment_date)}</td>
+      <td class="col-due" data-label="Payment Due">${fmtData(s.payment_due_date)}${barraProg(s)}</td>
+      <td class="num col-dias" data-label="Dias">${s.status === 'cancelado' || s.days_left == null ? '—' : s.days_left}</td>
       <td class="c-estado" data-label="Estado">${badge(s.status)}</td>
       <td class="c-acoes"><div class="acoes">${s.status === 'a_terminar' || s.status === 'em_atraso' ? botaoWA(s) : ''}<button class="btn sm" data-renovar="${s.id}">${s.status === 'arquivado' ? 'Reativar' : 'Renovar'}</button><button class="btn sm ghost" data-editar="${s.id}">Editar</button></div></td>
     </tr>`).join('');
@@ -1364,6 +1395,42 @@ $('#btn-apagar-sel').addEventListener('click', async () => {
     () => { S.subs = S.subs.filter((s) => !ids.includes(s.id)); renderPainel(); renderLista(); renderFinanceiro(); },
     async () => (await sb.from('subscribers').delete().in('id', ids)).error);
 });
+
+// ---------- escolher colunas visíveis (guardado no browser)
+const COLUNAS = [['code', 'Code'], ['reseller', 'Revendedor'], ['type', 'Type'], ['hw', 'HW'], ['periodicity', 'Avença'], ['value', 'Value'],
+  ['commission', 'Commission'], ['net', 'Lucro/ano'], ['last', 'Last Payment'], ['due', 'Payment Due'], ['dias', 'Dias']];
+const COL_OCULTAS = new Set((() => { try { return JSON.parse(localStorage.getItem('subs.colunasOcultas')) || []; } catch { return []; } })());
+function aplicarColunas() {
+  const t = $('#tabela-subs');
+  for (const [k] of COLUNAS) t.classList.toggle('esconde-' + k, COL_OCULTAS.has(k));
+  $('#menu-colunas').innerHTML = `<p class="muted small" style="margin:0 0 6px">Colunas visíveis</p>` +
+    COLUNAS.map(([k, n]) => `<label class="check"><input type="checkbox" data-col="${k}" ${COL_OCULTAS.has(k) ? '' : 'checked'}> ${n}</label>`).join('') +
+    `<button class="btn sm ghost" type="button" data-col-todas>Mostrar todas</button>`;
+}
+$('#btn-colunas').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const m = $('#menu-colunas'); m.classList.toggle('hidden');
+  // abre para o lado onde há espaço
+  m.style.left = '0'; m.style.right = 'auto';
+  if (m.getBoundingClientRect().right > window.innerWidth - 8) { m.style.left = 'auto'; m.style.right = '0'; }
+  $('#btn-colunas').setAttribute('aria-expanded', String(!m.classList.contains('hidden')));
+});
+$('#menu-colunas').addEventListener('click', (e) => e.stopPropagation());
+$('#menu-colunas').addEventListener('change', (e) => {
+  const k = e.target.dataset.col;
+  if (!k) return;
+  e.target.checked ? COL_OCULTAS.delete(k) : COL_OCULTAS.add(k);
+  try { localStorage.setItem('subs.colunasOcultas', JSON.stringify([...COL_OCULTAS])); } catch { /* */ }
+  aplicarColunas();
+});
+$('#menu-colunas').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-col-todas]')) return;
+  COL_OCULTAS.clear();
+  try { localStorage.removeItem('subs.colunasOcultas'); } catch { /* */ }
+  aplicarColunas();
+});
+document.addEventListener('click', () => { $('#menu-colunas').classList.add('hidden'); $('#btn-colunas').setAttribute('aria-expanded', 'false'); });
+aplicarColunas();
 
 ['#f-pesquisa', '#f-estado', '#f-owner', '#f-type', '#f-hw', '#f-reseller'].forEach((s) => $(s).addEventListener('input', renderLista));
 $$('.tabela th[data-sort]').forEach((th) => th.addEventListener('click', () => {
