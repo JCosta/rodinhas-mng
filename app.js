@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031449';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031513';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -845,6 +845,7 @@ $('#erp-ficheiro').addEventListener('change', async (e) => {
     $('#erp-col-data').innerHTML = opts(iData);
     $('#erp-col-code').innerHTML = opts(iCode, true);
     $('#erp-col-type').innerHTML = opts(iType, true);
+    ERP.nomeFich = file.name;
     $('#erp-info').textContent = `${ERP.linhas.length} linhas lidas de "${file.name}".`;
     $('#erp-mapa').classList.remove('hidden');
     $('#erp-resultado').classList.add('hidden');
@@ -898,12 +899,15 @@ $('#erp-comparar').addEventListener('click', () => {
   res.soPlataforma = S.subs.filter((s) => !vistos.has(normId(s.code)) && (inclArq || (s.status !== 'cancelado' && s.status !== 'arquivado')))
     .map((s) => ({ id: s.code, s, data: null }));
   res.diferentes.sort((a, b) => Math.abs(b.dif ?? 1e9) - Math.abs(a.dif ?? 1e9));
+  const grupoAntes = ERP.res ? ERP.grupo : null;   // ao comparar de novo, mantém o grupo que estava aberto
   ERP.res = res;
+  ERP.quando = new Date();
   ERP.sel.clear();
-  ERP.grupo = res.multiType.length ? 'multiType' : res.diferentes.length ? 'diferentes' : res.soErp.length ? 'soErp' : res.soPlataforma.length ? 'soPlataforma' : 'iguais';
+  ERP.grupo = grupoAntes && ERP.manterGrupo ? grupoAntes : res.multiType.length ? 'multiType' : res.diferentes.length ? 'diferentes' : res.soErp.length ? 'soErp' : res.soPlataforma.length ? 'soPlataforma' : 'iguais';
   renderErp();
   $('#erp-resultado').classList.remove('hidden');
-  $('#erp-resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!ERP.manterGrupo) $('#erp-resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  ERP.manterGrupo = false;
 });
 
 const ERP_GRUPOS = {
@@ -920,7 +924,8 @@ const ERP_GRUPOS = {
 function renderErp() {
   const r = ERP.res;
   if (!r) return;
-  const disc = r.diferentes.length + r.typeDif.length + r.multiType.length + r.soErp.length + r.soPlataforma.length + r.semData.length + r.duplicados.length;
+  $('#erp-quando').textContent = ` · ${ERP.nomeFich ? `"${ERP.nomeFich}" · ` : ''}comparado às ${ERP.quando.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+  const disc = contaDisc(r);
   const kpi = (cls, emo, lbl, val, sub) => `<div class="kpi ${cls}"><div class="kpi-topo"><span class="kpi-ico">${emo}</span><span class="lbl">${lbl}</span></div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
   $('#erp-kpis').innerHTML =
     kpi(disc ? 'bad' : 'ok', disc ? '⚠️' : '✅', 'Discrepâncias', disc, `${r.total} linhas no ERP · ${S.subs.length} na plataforma`) +
@@ -977,6 +982,39 @@ function renderErp() {
           : `<button class="btn sm ghost" type="button" data-erp-arq="${x.s.id}">Arquivar</button><button class="btn sm ghost danger" type="button" data-erp-del="${x.s.id}">Apagar</button>`}</div></td>` : ''}</tr>`).join('')
       || '<tr><td colspan="11" class="vazio">Nada neste grupo. 👌</td></tr>'}</tbody>`;
 }
+
+const ERP_DISC = ['diferentes', 'typeDif', 'multiType', 'soErp', 'soPlataforma', 'semData', 'duplicados'];
+const contaDisc = (r) => ERP_DISC.reduce((t, k) => t + r[k].length, 0);
+/** Volta a ler os dados da plataforma e refaz a comparação com o mesmo ficheiro do ERP */
+async function recompararErp(recarregar = true) {
+  if (!ERP.linhas.length) return;
+  if (recarregar) await carregar();
+  ERP.manterGrupo = true;
+  $('#erp-comparar').click();
+}
+$('#erp-refresh').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  const totA = ERP.res ? contaDisc(ERP.res) : 0;
+  await recompararErp();
+  e.target.disabled = false;
+  const totD = contaDisc(ERP.res);
+  toast(totD < totA ? `Comparação atualizada: menos ${totA - totD} discrepância${totA - totD === 1 ? '' : 's'}. 👍` : `Comparação atualizada (${totD} discrepância${totD === 1 ? '' : 's'}).`);
+});
+$('#erp-novo-fich').addEventListener('click', () => {
+  $('#erp-ficheiro').value = '';
+  $('#erp-ficheiro').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  $('#erp-ficheiro').click();
+});
+$('#erp-limpar').addEventListener('click', async () => {
+  if (!(await confirmar('Limpar comparação', 'Limpar o resultado e o ficheiro do ERP carregado? Não altera nenhum dado da plataforma.', 'Limpar'))) return;
+  Object.assign(ERP, { cab: [], linhas: [], res: null, grupo: 'diferentes', nomeFich: null, manterGrupo: false });
+  ERP.sel.clear();
+  $('#erp-ficheiro').value = '';
+  $('#erp-mapa').classList.add('hidden');
+  $('#erp-resultado').classList.add('hidden');
+  $('#erp-info').textContent = '';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
 
 $('#erp-grupos').addEventListener('click', (e) => {
   const b = e.target.closest('[data-g]');
@@ -1037,7 +1075,7 @@ async function erpAdicionar(linhas) {
   const { error } = await sb.from('subscribers').insert(linhas.map(dadosNovoDoErp));
   if (error) return toast('Erro ao adicionar: ' + (error.code === '23505' ? 'algum destes IDs já existe.' : error.message), true);
   toast(`${linhas.length} subscritor(es) adicionado(s).`);
-  await carregar(); $('#erp-comparar').click();
+  await recompararErp();
 }
 async function erpArquivar(ids) {
   const alvo = S.subs.filter((s) => ids.includes(s.id));
@@ -1048,7 +1086,7 @@ async function erpArquivar(ids) {
   const { error } = await sb.from('subscribers').update({ payment_due_date: null, keep_active: false, keep_active_until: null }).in('id', alvo.map((s) => s.id));
   if (error) return toast('Erro ao arquivar: ' + error.message, true);
   toast(`${alvo.length} subscritor(es) arquivado(s).`);
-  await carregar(); $('#erp-comparar').click();
+  await recompararErp();
 }
 async function erpApagar(ids) {
   const alvo = S.subs.filter((s) => ids.includes(s.id));
@@ -1059,7 +1097,7 @@ async function erpApagar(ids) {
   const { error } = await sb.from('subscribers').delete().in('id', alvo.map((s) => s.id));
   if (error) return toast('Erro ao apagar: ' + error.message, true);
   toast(`${alvo.length} subscritor(es) apagado(s).`);
-  await carregar(); $('#erp-comparar').click();
+  await recompararErp();
 }
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('#erp-guardar-code')) return;
@@ -1075,8 +1113,7 @@ document.addEventListener('click', async (e) => {
     erros += rs.filter((r) => r.error).length;
   }
   toast(erros ? `Code guardado com ${erros} erro(s). Confirma que correste a migração 015.` : `Code guardado em ${alvo.length} subscritor(es).`, !!erros);
-  await carregar();
-  $('#erp-comparar').click();   // volta a comparar com os dados atualizados
+  await recompararErp();
 });
 $('#erp-exportar').addEventListener('click', () => {
   const r = ERP.res;
@@ -1438,7 +1475,7 @@ async function abrirSub(id, opc = {}) {
     fecharModal();
     toast(s ? 'Subscritor atualizado.' : 'Subscritor criado.');
     await carregar();
-    if (opc.pref && ERP.res) $('#erp-comparar').click();
+    if (opc.pref && ERP.res) await recompararErp(false);
   });
 
   if (!s) return;

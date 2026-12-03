@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=202612031449">
+  <link rel="stylesheet" href="styles.css?v=202612031513">
 </head>
 <body>
   <!-- Login -->
@@ -173,6 +173,14 @@
           </div>
         </div>
         <div id="erp-resultado" class="hidden">
+          <div class="erp-topo">
+            <div><b>Resultado da comparação</b><span class="muted small" id="erp-quando"></span></div>
+            <div class="erp-topo-btns">
+              <button id="erp-refresh" class="btn primary sm" type="button" title="Volta a ler os dados da plataforma e compara outra vez com o mesmo ficheiro">🔄 Comparar de novo</button>
+              <button id="erp-novo-fich" class="btn sm" type="button" title="Carregar uma nova exportação do ERP">📂 Novo ficheiro do ERP</button>
+              <button id="erp-limpar" class="btn sm ghost danger" type="button">🗑️ Limpar comparação</button>
+            </div>
+          </div>
           <div class="kpis" id="erp-kpis"></div>
           <div class="card" id="erp-code-card"></div>
           <div class="card">
@@ -420,6 +428,6 @@
   <div id="toast" class="toast hidden"></div>
   <div id="toast-desfazer" class="toast desfazer hidden" role="status"></div>
 
-  <script type="module" src="app.js?v=202612031449"></script>
+  <script type="module" src="app.js?v=202612031513"></script>
 </body>
 </html>

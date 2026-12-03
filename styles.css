@@ -429,6 +429,11 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 #erp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #erp-grupos { flex-wrap: wrap; }
 #tab-erp .card-head { align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+/* Comparar ERP: topo do resultado */
+.erp-topo { position: sticky; top: 58px; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; box-shadow: 0 6px 16px -12px rgba(16,24,40,.35); }
+.erp-topo-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 860px) { .erp-topo { top: 96px; } .erp-topo-btns .btn { flex: 1; } #erp-kpis { grid-template-columns: 1fr 1fr; } }
 /* Comparar ERP: barra de ações */
 .erp-barra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; padding: 8px 10px; background: var(--hover); border-radius: 10px; }
 .erp-barra .muted { flex: 1; min-width: 180px; }
