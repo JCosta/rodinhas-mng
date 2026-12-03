@@ -426,9 +426,18 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 .rv-clientes-head h3 { margin: 0; }
 #rv-clientes tfoot td { font-size: 13px; }
 
+#erp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#erp-grupos { flex-wrap: wrap; }
+#tab-erp .card-head { align-items: flex-start; gap: 10px; flex-wrap: wrap; }
 /* Comparar ERP: barra de ações */
 .erp-barra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; padding: 8px 10px; background: var(--hover); border-radius: 10px; }
 .erp-barra .muted { flex: 1; min-width: 180px; }
+
+/* Comparar ERP: duplicados com Types diferentes */
+.erp-dup { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 7px; border-radius: 6px; font-weight: 700; font-size: 12px; margin: 1px 2px; }
+.erp-dup small { font-weight: 400; color: var(--muted); }
+.erp-dup.ok { background: var(--ok-bg); color: var(--ok); }
+.erp-dup.nok { background: var(--bad-bg); color: var(--bad); }
 
 /* Indicadores */
 .kpi { position: relative; overflow: hidden; border-radius: 14px; padding: 16px 16px 14px; transition: transform .15s, box-shadow .15s, border-color .15s; }

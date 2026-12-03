@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031446';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031449';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -858,37 +858,49 @@ $('#erp-comparar').addEventListener('click', () => {
   const iCode = Number($('#erp-col-code').value), iType = Number($('#erp-col-type').value);
   if (iId < 0 || iData < 0) return toast('Escolhe a coluna do ID e a coluna da data.', true);
   const subs = new Map(S.subs.map((s) => [normId(s.code), s]));
-  const vistos = new Map();   // id normalizado → nº de linhas
-  const res = { diferentes: [], typeDif: [], soErp: [], soPlataforma: [], iguais: [], semData: [], duplicados: [], total: ERP.linhas.length, code: [] };
+  // 1) agrupar as linhas do ERP por ID
+  const porId = new Map();   // id normalizado → [linhas]
   ERP.linhas.forEach((l, i) => {
     const idBruto = String(l[iId] ?? '').trim();
     if (!idBruto) return;
     const id = normId(idBruto);
-    vistos.set(id, (vistos.get(id) || 0) + 1);
-    if (vistos.get(id) === 2) res.duplicados.push({ id: idBruto, linha: i + 2 });
-    if (vistos.get(id) > 1) return;   // conta só a primeira ocorrência
-    const data = lerData(l[iData]);
-    const s = subs.get(id);
-    const erpCode = iCode >= 0 ? String(l[iCode] ?? '').trim() : '';
-    const erpType = iType >= 0 ? String(l[iType] ?? '').trim() : '';
-    const linha = { id: idBruto, data, s, linhaFich: i + 2, mac: ehMac1A(idBruto), erpCode, erpType };
-    if (!s) return res.soErp.push(linha);
-    // Code: só para IDs que NÃO começam por 00:1A (sem coluna Code, usa o próprio ID)
-    const codeGuardar = linha.mac ? '' : (iCode >= 0 ? erpCode : idBruto);
-    if (codeGuardar && (s.erp_code || '') !== codeGuardar) res.code.push({ ...linha, codeGuardar });
-    const typeDif = iType >= 0 && erpType && erpType.toUpperCase() !== String(s.type || '').toUpperCase();
-    if (typeDif) res.typeDif.push(linha);
-    if (!data) return res.semData.push(linha);
-    if (data !== s.payment_due_date) { linha.dif = s.payment_due_date ? diasEntre(s.payment_due_date, data) : null; return res.diferentes.push(linha); }
-    if (!typeDif) res.iguais.push(linha);
+    const linha = {
+      id: idBruto, data: lerData(l[iData]), linhaFich: i + 2, mac: ehMac1A(idBruto),
+      erpCode: iCode >= 0 ? String(l[iCode] ?? '').trim() : '',
+      erpType: iType >= 0 ? String(l[iType] ?? '').trim() : '',
+    };
+    porId.set(id, [...(porId.get(id) || []), linha]);
   });
+  const vistos = porId;
+  const res = { diferentes: [], typeDif: [], multiType: [], soErp: [], soPlataforma: [], iguais: [], semData: [], duplicados: [], total: ERP.linhas.length, code: [] };
+  // 2) comparar cada ID
+  for (const [id, linhas] of porId) {
+    const s = subs.get(id);
+    const tipos = [...new Set(linhas.map((x) => x.erpType.toUpperCase()).filter(Boolean))];
+    // Se o ID aparece mais de uma vez: com Types diferentes = duplicidade a rever no ERP; com o mesmo Type = repetido
+    if (linhas.length > 1) {
+      const item = { ...linhas[0], s, linhas, tipos };
+      if (tipos.length > 1) res.multiType.push(item); else res.duplicados.push(item);
+    }
+    // linha usada na comparação: a do Type igual ao da plataforma (se houver), senão a primeira
+    const linha = { ...((s && linhas.find((x) => x.erpType && x.erpType.toUpperCase() === String(s.type || '').toUpperCase())) || linhas[0]), s };
+    if (!s) { res.soErp.push({ ...linha, linhas }); continue; }
+    // Code: só para IDs que NÃO começam por 00:1A (sem coluna Code, usa o próprio ID)
+    const codeGuardar = linha.mac ? '' : (iCode >= 0 ? linha.erpCode : linha.id);
+    if (codeGuardar && (s.erp_code || '') !== codeGuardar) res.code.push({ ...linha, codeGuardar });
+    const typeDif = iType >= 0 && linha.erpType && linha.erpType.toUpperCase() !== String(s.type || '').toUpperCase();
+    if (typeDif) res.typeDif.push(linha);
+    if (!linha.data) { res.semData.push(linha); continue; }
+    if (linha.data !== s.payment_due_date) { linha.dif = s.payment_due_date ? diasEntre(s.payment_due_date, linha.data) : null; res.diferentes.push(linha); continue; }
+    if (!typeDif && tipos.length <= 1) res.iguais.push(linha);
+  }
   const inclArq = $('#erp-incl-arq').checked;
   res.soPlataforma = S.subs.filter((s) => !vistos.has(normId(s.code)) && (inclArq || (s.status !== 'cancelado' && s.status !== 'arquivado')))
     .map((s) => ({ id: s.code, s, data: null }));
   res.diferentes.sort((a, b) => Math.abs(b.dif ?? 1e9) - Math.abs(a.dif ?? 1e9));
   ERP.res = res;
   ERP.sel.clear();
-  ERP.grupo = res.diferentes.length ? 'diferentes' : res.soErp.length ? 'soErp' : res.soPlataforma.length ? 'soPlataforma' : 'iguais';
+  ERP.grupo = res.multiType.length ? 'multiType' : res.diferentes.length ? 'diferentes' : res.soErp.length ? 'soErp' : res.soPlataforma.length ? 'soPlataforma' : 'iguais';
   renderErp();
   $('#erp-resultado').classList.remove('hidden');
   $('#erp-resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -897,24 +909,26 @@ $('#erp-comparar').addEventListener('click', () => {
 const ERP_GRUPOS = {
   diferentes: { t: '📅 Datas diferentes', d: 'Existem nos dois lados, mas a data do ERP não é igual ao Payment Due Date.' },
   typeDif: { t: '🏷️ Type diferente', d: 'Existem nos dois lados, mas o Type do ERP não é igual ao da plataforma.' },
+  multiType: { t: '🔀 Duplicado com Types diferentes', d: 'O mesmo ID aparece no ERP com Types diferentes (ex.: C e P) — duplicidade de registo a rever no ERP.' },
   soErp: { t: '➕ Só no ERP', d: 'IDs que estão no ERP e não existem na plataforma.' },
   soPlataforma: { t: '➖ Só na plataforma', d: 'Subscritores da plataforma que não aparecem no ficheiro do ERP.' },
   semData: { t: '❓ Data ilegível no ERP', d: 'O ID existe nos dois lados, mas a data do ERP está vazia ou num formato que não reconheço.' },
-  duplicados: { t: '🔁 Repetidos no ERP', d: 'IDs que aparecem mais de uma vez no ficheiro do ERP (foi usada a primeira linha).' },
+  duplicados: { t: '🔁 Repetidos no ERP', d: 'IDs que aparecem mais de uma vez no ficheiro do ERP com o mesmo Type (foi usada a primeira linha).' },
   iguais: { t: '✅ Certos', d: 'Existem nos dois lados, com a mesma data (e o mesmo Type, se comparado).' },
 };
 
 function renderErp() {
   const r = ERP.res;
   if (!r) return;
-  const disc = r.diferentes.length + r.typeDif.length + r.soErp.length + r.soPlataforma.length + r.semData.length + r.duplicados.length;
+  const disc = r.diferentes.length + r.typeDif.length + r.multiType.length + r.soErp.length + r.soPlataforma.length + r.semData.length + r.duplicados.length;
   const kpi = (cls, emo, lbl, val, sub) => `<div class="kpi ${cls}"><div class="kpi-topo"><span class="kpi-ico">${emo}</span><span class="lbl">${lbl}</span></div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
   $('#erp-kpis').innerHTML =
     kpi(disc ? 'bad' : 'ok', disc ? '⚠️' : '✅', 'Discrepâncias', disc, `${r.total} linhas no ERP · ${S.subs.length} na plataforma`) +
     kpi('warn', '📅', 'Datas diferentes', r.diferentes.length, (r.semData.length ? `+ ${r.semData.length} com data ilegível · ` : '') + `${r.typeDif.length} com Type diferente`) +
     kpi('late', '➕', 'Só no ERP', r.soErp.length, 'não existem na plataforma') +
     kpi('off', '➖', 'Só na plataforma', r.soPlataforma.length, $('#erp-incl-arq').checked ? 'inclui cancelados e arquivados' : 'sem cancelados nem arquivados') +
-    kpi('ok', '✅', 'Certos', r.iguais.length, 'data igual nos dois');
+    kpi(r.multiType.length ? 'bad' : 'ok', '🔀', 'Duplicados no ERP', r.multiType.length, r.multiType.length ? 'mesmo ID com Types diferentes — rever no ERP' : 'nenhum ID com Types diferentes') +
+    kpi('ok', '✅', 'Certos', r.iguais.length, 'data e Type iguais nos dois');
 
   // Code (IDs que não começam por 00:1A)
   const cc = $('#erp-code-card');
@@ -954,9 +968,9 @@ function renderErp() {
         <td data-label="Payment Due (plataforma)">${x.s ? fmtData(x.s.payment_due_date) : '—'}</td>
         <td data-label="Data no ERP">${x.data ? fmtData(x.data) : (x.linhaFich ? '<span class="muted">ilegível</span>' : '—')}</td>
         <td data-label="Diferença">${ERP.grupo === 'diferentes' ? difTxt(x) : '—'}</td>
-        <td data-label="Type (plataforma → ERP)">${x.s ? chipType(x.s.type) || '—' : '—'}${x.erpType ? ` → ${x.s && x.erpType.toUpperCase() !== String(x.s.type || '').toUpperCase() ? `<b style="color:var(--bad)">${esc(x.erpType)}</b>` : esc(x.erpType)}` : ''}</td>
+        <td data-label="Type (plataforma → ERP)">${ERP.grupo === 'multiType' || (ERP.grupo === 'duplicados' && x.linhas) ? `${x.s ? chipType(x.s.type) || '—' : '<span class="muted">não existe</span>'} → ${x.linhas.map((l) => `<span class="erp-dup ${x.s && l.erpType.toUpperCase() === String(x.s.type || '').toUpperCase() ? 'ok' : 'nok'}" title="Linha ${l.linhaFich}${l.data ? ' · ' + fmtData(l.data) : ''}${l.erpCode ? ' · Code ' + esc(l.erpCode) : ''}">${esc(l.erpType || '—')} <small>L${l.linhaFich}${l.data ? ' · ' + fmtData(l.data) : ''}</small></span>`).join(' ')}` : `${x.s ? chipType(x.s.type) || '—' : '—'}${x.erpType ? ` → ${x.s && x.erpType.toUpperCase() !== String(x.s.type || '').toUpperCase() ? `<b style="color:var(--bad)">${esc(x.erpType)}</b>` : esc(x.erpType)}` : ''}`}${x.linhas && x.linhas.length > 1 && ERP.grupo !== 'multiType' && ERP.grupo !== 'duplicados' ? ` <span class="badge cancelado" title="Este ID aparece ${x.linhas.length} vezes no ERP">×${x.linhas.length}</span>` : ''}</td>
         <td data-label="Code ERP">${x.erpCode ? esc(x.erpCode) : '—'}${x.mac && x.erpCode ? ' <span class="muted small">(ID 00:1A: não guardado)</span>' : ''}</td>
-        <td data-label="Linha">${x.linhaFich || x.linha || '—'}</td>
+        <td data-label="Linha">${x.linhas && x.linhas.length > 1 ? x.linhas.map((l) => l.linhaFich).join(', ') : (x.linhaFich || x.linha || '—')}</td>
         ${comAcoes ? `<td class="c-acoes"><div class="acoes">${ERP.grupo === 'soErp'
           ? `<button class="btn sm" type="button" data-erp-add="${esc(x.id)}">➕ Adicionar</button>`
           : x.s.status === 'arquivado' ? '<span class="muted small">já arquivado</span>'
@@ -1069,8 +1083,15 @@ $('#erp-exportar').addEventListener('click', () => {
   if (!r) return;
   const cel = (v) => { const t = String(v ?? ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const linhas = [['Grupo', 'ID', 'Owner', 'Estado', 'PaymentDueDate (plataforma)', 'Data ERP', 'Diferença (dias)', 'Type plataforma', 'Type ERP', 'Code plataforma', 'Code ERP', 'Linha no ficheiro'].join(';')];
-  for (const k of ['diferentes', 'typeDif', 'semData', 'soErp', 'soPlataforma', 'duplicados']) {
-    for (const x of r[k]) linhas.push([ERP_GRUPOS[k].t.replace(/^\S+\s/, ''), x.id, x.s?.owner || '', x.s ? ESTADOS[x.s.status] : '', x.s ? fmtData(x.s.payment_due_date) : '', x.data ? fmtData(x.data) : '', x.dif ?? '', x.s?.type || '', x.erpType || '', x.s?.erp_code || '', x.erpCode || '', x.linhaFich || x.linha || ''].map(cel).join(';'));
+  for (const k of ['multiType', 'diferentes', 'typeDif', 'semData', 'soErp', 'soPlataforma', 'duplicados']) {
+    for (const x of r[k]) {
+      const multi = (k === 'multiType' || k === 'duplicados') && x.linhas;
+      linhas.push([ERP_GRUPOS[k].t.replace(/^\S+\s/, ''), x.id, x.s?.owner || '', x.s ? ESTADOS[x.s.status] : '',
+        x.s ? fmtData(x.s.payment_due_date) : '', multi ? x.linhas.map((l) => (l.data ? fmtData(l.data) : '?')).join(' | ') : (x.data ? fmtData(x.data) : ''),
+        x.dif ?? '', x.s?.type || '', multi ? x.linhas.map((l) => l.erpType || '?').join(' | ') : (x.erpType || ''),
+        x.s?.erp_code || '', multi ? x.linhas.map((l) => l.erpCode || '?').join(' | ') : (x.erpCode || ''),
+        multi ? x.linhas.map((l) => l.linhaFich).join(', ') : (x.linhaFich || x.linha || '')].map(cel).join(';'));
+    }
   }
   const blob = new Blob(['\uFEFF' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
