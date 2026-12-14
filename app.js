@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612031743';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612141609';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -246,7 +246,7 @@ async function carregar() {
     sb.from('renewals').select('id,subscriber_id,payment_date,period_start,period_end,value,commission,payment_method,notes').eq('paid', false).order('payment_date'),
     sb.from('renewals').select('payment_date,value,commission,paid,payment_method').gte('payment_date', somaMeses(hojeISO().slice(0, 8) + '01', -11)),
     sb.from('resellers').select('*').order('name'),
-    sb.from('renewals').select('id,subscriber_id,reseller_id,payment_date,period_start,period_end,value,commission,paid,commission_paid,commission_paid_at').gt('commission', 0).not('reseller_id', 'is', null).order('payment_date', { ascending: false })
+    sb.from('renewals').select('id,subscriber_id,reseller_id,payment_date,period_start,period_end,value,commission,paid,commission_paid,commission_paid_at,commission_paid_method,commission_paid_notes').gt('commission', 0).not('reseller_id', 'is', null).order('payment_date', { ascending: false })
   ]);
   S.erroCustos = rc.error ? rc.error.message : null;
   S.metodos = rm.error ? [] : rm.data.map((m) => m.name);
@@ -705,7 +705,6 @@ function renderRvDetalhe() {
   $('#rv-det-titulo').innerHTML = `${avatar(r.name)}Comissões de ${esc(r.name)}${r.contact ? ` <span class="muted small">· ${esc(r.contact)}</span>` : ''}`;
   $('#rv-pagar-sel').disabled = rvMarcadas.size === 0;
   $('#rv-pagar-sel').textContent = rvMarcadas.size ? `Marcar ${rvMarcadas.size} como paga${rvMarcadas.size === 1 ? '' : 's'} (${eur(totSel)})` : 'Marcar selecionadas como pagas';
-  if (!$('#rv-data').value) $('#rv-data').value = hojeISO();
   const podeSel = lista.filter((c) => estadoCom(c) === 'porpagar');
   $('#rv-comissoes').innerHTML = `<thead><tr><th class="sel"><input type="checkbox" id="rv-sel-todas" ${podeSel.length && podeSel.every((c) => rvMarcadas.has(c.id)) ? 'checked' : ''} ${podeSel.length ? '' : 'disabled'}></th>
       <th>Pagamento do cliente</th><th>Subscritor</th><th>Período</th><th class="num">Value</th><th class="num">Comissão</th><th>Estado</th><th></th></tr></thead>
@@ -719,8 +718,8 @@ function renderRvDetalhe() {
         <td data-label="Período">${fmtData(c.period_start)} → ${fmtData(c.period_end)}</td>
         <td class="num" data-label="Value">${eur(c.value)}</td>
         <td class="num" data-label="Comissão"><b>${eur(c.commission)}</b></td>
-        <td data-label="Estado">${est === 'pagas' ? `<span class="badge ativo">Paga ${fmtData(c.commission_paid_at)}</span>` : est === 'porpagar' ? '<span class="badge desligado">Por pagar</span>' : '<span class="badge cancelado">Aguarda cliente</span>'}</td>
-        <td class="c-acoes"><div class="acoes">${est === 'pagas' ? `<button class="btn sm ghost" data-rv-desfazer="${c.id}">Marcar como não paga</button>` : est === 'porpagar' ? `<button class="btn sm" data-rv-pagar="${c.id}">Marcar paga</button>` : ''}</div></td></tr>`;
+        <td data-label="Estado" class="c-com-estado">${est === 'pagas' ? `<span class="badge ativo">Paga ${fmtData(c.commission_paid_at)}</span>${c.commission_paid_method ? ` <span class="badge metodo">${esc(c.commission_paid_method)}</span>` : ''}${c.commission_paid_notes ? `<div class="com-nota" title="${esc(c.commission_paid_notes)}">📝 ${esc(c.commission_paid_notes)}</div>` : ''}` : est === 'porpagar' ? '<span class="badge desligado">Por pagar</span>' : '<span class="badge cancelado">Aguarda cliente</span>'}</td>
+        <td class="c-acoes"><div class="acoes">${est === 'pagas' ? `<button class="btn sm ghost" data-rv-editar-pag="${c.id}">Editar pagamento</button>` : est === 'porpagar' ? `<button class="btn sm" data-rv-pagar="${c.id}">Marcar paga</button>` : ''}</div></td></tr>`;
     }).join('') || `<tr><td colspan="8" class="vazio">Sem comissões ${filtro === 'porpagar' ? 'por pagar 👌' : 'neste filtro'}.</td></tr>`}</tbody>`;
 }
 
@@ -746,13 +745,49 @@ function renderRvClientes(r) {
     ${cli.length ? `<tfoot><tr><td colspan="5">${cli.length} cliente${cli.length === 1 ? '' : 's'} · ${comCom} com comissão · ${cli.length - comCom} sem comissão</td><td class="num" title="Comissões por ano dos clientes ligados">${eur(totAno)} / ano</td><td colspan="2"></td></tr></tfoot>` : ''}`;
 }
 
-async function marcarComissoes(ids, paga) {
-  const data = $('#rv-data').value || hojeISO();
-  const { error } = await sb.from('renewals').update(paga ? { commission_paid: true, commission_paid_at: data } : { commission_paid: false, commission_paid_at: null }).in('id', ids);
-  if (error) return toast('Erro: ' + error.message, true);
-  ids.forEach((id) => rvMarcadas.delete(id));
-  toast(paga ? `${ids.length} comiss${ids.length === 1 ? 'ão marcada' : 'ões marcadas'} como paga${ids.length === 1 ? '' : 's'} (${fmtData(data)}).` : 'Comissão marcada como não paga.');
-  carregar();
+/** Registar (ou editar) o pagamento de uma ou mais comissões ao revendedor: data real, método e nota */
+function abrirPagarComissoes(ids) {
+  const lista = S.comissoes.filter((c) => ids.includes(c.id));
+  if (!lista.length) return;
+  const editar = lista.length === 1 && lista[0].commission_paid;
+  const v = editar ? lista[0] : {};
+  const tot = lista.reduce((t, c) => t + Number(c.commission || 0), 0);
+  const r = S.revend.find((x) => x.id === lista[0].reseller_id);
+  const metodos = [...new Set([...S.metodos, ...(v.commission_paid_method ? [v.commission_paid_method] : [])])];
+  const subPorId = new Map(S.subs.map((s) => [s.id, s]));
+  const resumo = lista.length === 1
+    ? `Comissão de <b>${eur(tot)}</b> · ${esc(subPorId.get(lista[0].subscriber_id)?.code || '—')} · pagamento do cliente a ${fmtData(lista[0].payment_date)}`
+    : `<b>${lista.length} comissões</b> · total <b>${eur(tot)}</b>`;
+  const corpo = abrirModal(editar ? 'Editar pagamento da comissão' : 'Registar pagamento de comissão', `
+    <div class="info">${r ? `${avatar(r.name)}<b>${esc(r.name)}</b> · ` : ''}${resumo}</div>
+    <form class="form" id="form-com" style="margin-top:14px">
+      <label>Paga em *<input name="data" type="date" required max="${hojeISO()}" value="${esc(v.commission_paid_at || hojeISO())}"></label>
+      <label>Método de pagamento<select name="metodo"><option value="">— escolher —</option>${metodos.map((m) => `<option ${m === v.commission_paid_method ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+      <label class="full">Nota<textarea name="nota" rows="3" maxlength="1000" placeholder="Ex.: referência da transferência, quem confirmou, acerto de valores…">${esc(v.commission_paid_notes || '')}</textarea></label>
+    </form>
+    <p class="muted small">A data é a do pagamento real ao revendedor, não a de hoje.${lista.length > 1 ? ' A mesma data, método e nota ficam em todas as comissões selecionadas.' : ''}</p>
+    <div class="row end">${editar ? '<button class="btn ghost danger" type="button" id="btn-com-desfazer">Marcar como não paga</button><span class="spacer"></span>' : ''}<button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="btn-com-gravar">${editar ? 'Guardar' : lista.length > 1 ? `Marcar ${lista.length} como pagas` : 'Marcar como paga'}</button></div>`);
+  const form = $('#form-com', corpo);
+  $('#btn-com-gravar', corpo).addEventListener('click', async (e) => {
+    if (!form.reportValidity()) return;
+    const f = new FormData(form);
+    const upd = { commission_paid: true, commission_paid_at: f.get('data'), commission_paid_method: f.get('metodo') || null, commission_paid_notes: (f.get('nota') || '').trim() || null };
+    e.target.disabled = true;
+    const { error } = await sb.from('renewals').update(upd).in('id', ids);
+    if (error) { e.target.disabled = false; return toast('Erro: ' + error.message, true); }
+    ids.forEach((id) => rvMarcadas.delete(id));
+    fecharModal();
+    toast(editar ? 'Pagamento da comissão atualizado.' : `${ids.length} comiss${ids.length === 1 ? 'ão marcada' : 'ões marcadas'} como paga${ids.length === 1 ? '' : 's'} (${fmtData(upd.commission_paid_at)}${upd.commission_paid_method ? ' · ' + upd.commission_paid_method : ''}).`);
+    carregar();
+  });
+  $('#btn-com-desfazer', corpo)?.addEventListener('click', async () => {
+    const ok = await confirmar('Marcar como não paga', `A comissão volta a ficar <b>por pagar</b> e perde a data, o método e a nota (ficam registados na auditoria).`, 'Marcar como não paga');
+    if (!ok) return abrirPagarComissoes(ids);
+    const { error } = await sb.from('renewals').update({ commission_paid: false }).in('id', ids);
+    if (error) return toast('Erro: ' + error.message, true);
+    toast('Comissão marcada como não paga.');
+    carregar();
+  });
 }
 
 $('#rv-tabela').addEventListener('click', (e) => {
@@ -772,11 +807,11 @@ $('#rv-comissoes').addEventListener('change', (e) => {
   renderRvDetalhe();
 });
 $('#rv-comissoes').addEventListener('click', (e) => {
-  const p = e.target.closest('[data-rv-pagar]'), d = e.target.closest('[data-rv-desfazer]');
-  if (p) marcarComissoes([p.dataset.rvPagar], true);
-  if (d) marcarComissoes([d.dataset.rvDesfazer], false);
+  const p = e.target.closest('[data-rv-pagar]'), d = e.target.closest('[data-rv-editar-pag]');
+  if (p) abrirPagarComissoes([p.dataset.rvPagar]);
+  if (d) abrirPagarComissoes([d.dataset.rvEditarPag]);
 });
-$('#rv-pagar-sel').addEventListener('click', () => { if (rvMarcadas.size) marcarComissoes([...rvMarcadas], true); });
+$('#rv-pagar-sel').addEventListener('click', () => { if (rvMarcadas.size) abrirPagarComissoes([...rvMarcadas]); });
 $('#rv-add').addEventListener('click', async () => {
   const name = $('#rv-novo-nome').value.trim();
   if (!name) return toast('Indica o nome do revendedor.', true);
@@ -1651,14 +1686,18 @@ function abrirPagamento(s, r) {
       <label>Commission<input name="commission" type="number" step="0.01" min="0" value="${esc(v.commission)}"></label>
       <label class="check full"><input type="checkbox" name="paid" ${v.paid ? 'checked' : ''}> Pago pelo cliente</label>
       <label>Revendedor<select name="reseller_id"><option value="">— nenhum —</option>${S.revend.map((x) => `<option value="${x.id}" ${x.id === v.reseller_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      <label>Comissão paga ao revendedor em<input name="commission_paid_at" type="date" value="${esc(v.commission_paid ? v.commission_paid_at || '' : '')}"></label>
       <label class="check full"><input type="checkbox" name="commission_paid" ${v.commission_paid ? 'checked' : ''}> Comissão já paga ao revendedor</label>
+      <label class="com-pag">Comissão paga em<input name="commission_paid_at" type="date" value="${esc(v.commission_paid ? v.commission_paid_at || '' : '')}"></label>
+      <label class="com-pag">Método (comissão)<select name="commission_paid_method"><option value="">— escolher —</option>${[...new Set([...S.metodos, ...(v.commission_paid_method ? [v.commission_paid_method] : [])])].map((m) => `<option ${m === v.commission_paid_method ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+      <label class="full com-pag">Nota (comissão)<input name="commission_paid_notes" maxlength="1000" value="${esc(v.commission_paid_notes || '')}"></label>
       <label class="full">Notas<input name="notes" value="${esc(v.notes)}"></label>
       ${novo ? `<label class="check full"><input type="checkbox" name="atualizar_due"> Atualizar também o PaymentDueDate para o fim deste período</label>` : ''}
     </form>
     <div class="row end"><button class="btn" type="button" id="btn-voltar">Voltar</button><button class="btn primary" type="button" id="btn-gravar-pag">${novo ? 'Adicionar' : 'Guardar'}</button></div>`);
 
   const form = $('#form-pag', corpo);
+  const comPag = () => $$('.com-pag', form).forEach((el) => el.classList.toggle('hidden', !form.commission_paid.checked));
+  form.commission_paid.addEventListener('change', comPag); comPag();
   // ao mudar o início, sugere o fim conforme a avença (até ser alterado à mão)
   let fimManual = !novo;
   form.period_end.addEventListener('change', () => { fimManual = true; });
@@ -1681,6 +1720,8 @@ function abrirPagamento(s, r) {
       reseller_id: f.get('reseller_id') || null,
       commission_paid: !!f.get('commission_paid'),
       commission_paid_at: f.get('commission_paid') ? (f.get('commission_paid_at') || hojeISO()) : null,
+      commission_paid_method: f.get('commission_paid') ? (f.get('commission_paid_method') || null) : null,
+      commission_paid_notes: f.get('commission_paid') ? ((f.get('commission_paid_notes') || '').trim() || null) : null,
       notes: (f.get('notes') || '').trim() || null,
     };
     e.target.disabled = true;
@@ -2155,7 +2196,7 @@ const CAMPO = {
   code: 'ID', payment_due_date: 'PaymentDueDate', last_payment_date: 'LastPaymentDate', value: 'Value', commission: 'Commission',
   owner: 'Owner', type: 'Type', hw: 'HW', periodicity: 'Avença', active: 'Ativo', keep_active: 'Manter ligado', keep_active_until: 'Manter ligado até',
   notes: 'Notas', last_notified_at: 'Aviso copiado em', monthly_cost: 'Custo mensal',
-  erp_code: 'Code', reseller_id: 'Revendedor', commission_paid: 'Comissão paga', commission_paid_at: 'Comissão paga em', reseller: 'Revendedor',
+  erp_code: 'Code', reseller_id: 'Revendedor', commission_paid: 'Comissão paga', commission_paid_at: 'Comissão paga em', commission_paid_method: 'Método da comissão', commission_paid_notes: 'Nota da comissão', reseller: 'Revendedor',
   payment_date: 'Data do pagamento', period_start: 'Início do período', period_end: 'Fim do período', paid: 'Pago', payment_method: 'Método',
 };
 function valorAud(k, v) {
@@ -2183,7 +2224,7 @@ function detalhesAud(r) {
     case 'apagar_pag':
     case 'pagamento':
     case 'renovar':
-      return `Pagamento a <b>${fmtData(d.payment_date)}</b> · período ${fmtData(d.period_start)} → <b>${fmtData(d.period_end)}</b> · Value <b>${eur(d.value)}</b> · Commission ${eur(d.commission)} · ${d.payment_method ? 'método <b>' + esc(d.payment_method) + '</b> · ' : ''}${d.paid ? 'pago' : '<b>não pago</b>'}${d.reseller ? ` · revendedor <b>${esc(d.reseller)}</b>${d.commission_paid ? ' (comissão paga)' : ''}` : ''}${d.notes ? ' · ' + esc(d.notes) : ''}`;
+      return `Pagamento a <b>${fmtData(d.payment_date)}</b> · período ${fmtData(d.period_start)} → <b>${fmtData(d.period_end)}</b> · Value <b>${eur(d.value)}</b> · Commission ${eur(d.commission)} · ${d.payment_method ? 'método <b>' + esc(d.payment_method) + '</b> · ' : ''}${d.paid ? 'pago' : '<b>não pago</b>'}${d.reseller ? ` · revendedor <b>${esc(d.reseller)}</b>${d.commission_paid ? ` (comissão paga${d.commission_paid_method ? ' por ' + esc(d.commission_paid_method) : ''})` : ''}` : ''}${d.notes ? ' · ' + esc(d.notes) : ''}`;
     case 'aviso': return 'Mensagem de aviso copiada para o WhatsApp';
     case 'ligar': return `Mantido ligado com o pagamento em atraso${d.keep_active_until?.[1] ? ` até <b>${fmtData(d.keep_active_until[1])}</b>` : ' (sem prazo)'}`;
     case 'desligar': return 'Passou a desligado';

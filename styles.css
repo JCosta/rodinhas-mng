@@ -192,6 +192,8 @@ main { max-width: 1600px; margin: 0 auto; padding: 24px; }
 .badge.desligado { color: var(--bad); background: var(--bad-bg); }
 .badge.arquivado { color: var(--off); background: var(--off-bg); }
 .badge.cancelado { color: var(--off); background: var(--off-bg); }
+.badge.metodo { color: var(--text); background: var(--off-bg); font-weight: 600; }
+.com-nota { margin-top: 4px; font-size: 12px; color: var(--muted); max-width: 260px; white-space: normal; overflow-wrap: anywhere; }
 
 /* Modal */
 .modal { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: center; padding: 16px; z-index: 20; }

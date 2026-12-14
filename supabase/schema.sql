@@ -219,6 +219,8 @@ alter table public.subscribers add column if not exists reseller_id uuid referen
 alter table public.renewals    add column if not exists reseller_id uuid references public.resellers(id) on delete set null;
 alter table public.renewals    add column if not exists commission_paid boolean not null default false;
 alter table public.renewals    add column if not exists commission_paid_at date;
+alter table public.renewals    add column if not exists commission_paid_method text;   -- como foi paga a comissão (payment_methods)
+alter table public.renewals    add column if not exists commission_paid_notes  text;   -- nota livre para validação futura
 create index if not exists renewals_reseller_idx on public.renewals (reseller_id, commission_paid);
 
 -- O pagamento fica com o revendedor que o subscritor tinha nesse momento
@@ -228,8 +230,12 @@ begin
   if new.reseller_id is null then
     select reseller_id into new.reseller_id from public.subscribers where id = new.subscriber_id;
   end if;
-  if not new.commission_paid then new.commission_paid_at := null;
-  elsif new.commission_paid_at is null then new.commission_paid_at := current_date;
+  if not new.commission_paid then
+    new.commission_paid_at := null;
+    new.commission_paid_method := null;
+    new.commission_paid_notes := null;
+  elsif new.commission_paid_at is null then
+    new.commission_paid_at := current_date;
   end if;
   return new;
 end $$;
@@ -500,7 +506,8 @@ begin
                          'value', new.value, 'commission', new.commission, 'paid', new.paid,
                          'payment_method', new.payment_method, 'notes', new.notes,
                          'reseller', (select name from public.resellers where id = new.reseller_id),
-                         'commission_paid', new.commission_paid));
+                         'commission_paid', new.commission_paid,
+                         'commission_paid_method', new.commission_paid_method));
   end if;
   return r;
 end $$;
