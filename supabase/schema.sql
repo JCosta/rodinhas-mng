@@ -22,6 +22,11 @@ create table if not exists public.subscribers (
   keep_active        boolean not null default false, -- true = continua ligado apesar do pagamento em atraso
   keep_active_until  date,                          -- prazo da tolerância (vazio = sem prazo); depois volta a desligado
   erp_code           text,                          -- "Code": identificador vindo do ERP (IDs que não começam por 00:1A)
+  churn_at           date,                          -- data de saída (não renovou / cancelou)
+  churn_reason       text,                          -- motivo da não continuidade (resposta do cliente)
+  churn_rating       smallint check (churn_rating between 1 and 5), -- avaliação do serviço (1 a 5)
+  churn_notes        text,                          -- comentário do cliente
+  feedback_requested_at date,                       -- última vez que a mensagem de avaliação foi copiada
   notes              text,
   created_at         timestamptz not null default now(),
   updated_at         timestamptz not null default now(),
@@ -29,6 +34,11 @@ create table if not exists public.subscribers (
 );
 
 create index if not exists subscribers_due_idx on public.subscribers (payment_due_date);
+alter table public.subscribers add column if not exists churn_at date;
+alter table public.subscribers add column if not exists churn_reason text;
+alter table public.subscribers add column if not exists churn_rating smallint check (churn_rating between 1 and 5);
+alter table public.subscribers add column if not exists churn_notes text;
+alter table public.subscribers add column if not exists feedback_requested_at date;
 
 -- ---------- Histórico de renovações / pagamentos ----------
 create table if not exists public.renewals (
@@ -183,7 +193,8 @@ create table if not exists public.app_settings (
 );
 
 insert into public.app_settings (key, value) values
-  ('whatsapp_template', 'Olá {owner}! A sua subscrição {id} vence a {data} (daqui a {dias} dias). Valor da renovação: {valor}. Obrigado!')
+  ('whatsapp_template', 'Olá {owner}! A sua subscrição {id} vence a {data} (daqui a {dias} dias). Valor da renovação: {valor}. Obrigado!'),
+  ('feedback_template', 'Olá {owner}. A subscrição {id} terminou a {data}. De 1 a 5, como avalia o serviço? E porque decidiu não continuar? Obrigado!')
 on conflict (key) do nothing;
 
 alter table public.app_settings enable row level security;
@@ -462,6 +473,7 @@ begin
     if d = '{}'::jsonb then return new; end if;
     act := case
       when d ?& array['last_notified_at'] and (select count(*) from jsonb_object_keys(d)) = 1 then 'aviso'
+      when d ?& array['feedback_requested_at'] and (select count(*) from jsonb_object_keys(d)) = 1 then 'avaliacao'
       when (d ? 'keep_active' or d ? 'keep_active_until')
        and not exists (select 1 from jsonb_object_keys(d) k where k not in ('keep_active', 'keep_active_until')) then
         case when new.keep_active then 'ligar' else 'desligar' end

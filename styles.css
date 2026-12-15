@@ -665,3 +665,47 @@ html { -webkit-text-size-adjust: 100%; }
   .kpi .val { font-size: 20px; }
   .brand { font-size: 15px; }
 }
+
+/* ---------- Saída: avaliação e motivo ---------- */
+.sub-h { font-size: 14px; margin: 16px 0 8px; }
+.saida-resumo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--bad-bg); font-size: 13px; }
+.lbl-saida { font-weight: 650; }
+.estrelas { color: #e0a100; letter-spacing: 1px; white-space: nowrap; }
+.sms-cont { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.sms-cont.longo b { color: var(--bad); }
+.row.fb-copiar { justify-content: flex-end; align-items: center; margin-top: 6px; }
+.rating { display: flex; align-items: center; gap: 6px; border: none; padding: 0; margin: 0; flex-wrap: wrap; }
+.rating legend { font-size: 13px; color: var(--muted); padding: 0; margin-bottom: 6px; }
+.rating label { display: inline-flex; flex-direction: row; margin: 0; cursor: pointer; }
+.rating input { position: absolute; opacity: 0; pointer-events: none; }
+.rating label span { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 650; font-variant-numeric: tabular-nums; }
+.rating input:checked + span { background: var(--primary); border-color: var(--primary); color: #fff; }
+.rating input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* ---------- Taxa de renovação ---------- */
+.renov-legenda { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+.renov-legenda i, .renov-pt { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.renov-barra { display: flex; gap: 2px; height: 10px; min-width: 120px; border-radius: 4px; overflow: hidden; }
+.renov-barra i { display: block; height: 100%; }
+.renov-legenda .ok, .renov-barra .ok, .renov-pt.ok { background: var(--ok); }
+.renov-legenda .tarde, .renov-barra .tarde, .renov-pt.tarde { background: var(--warn); }
+.renov-legenda .pend, .renov-barra .pend, .renov-pt.pend { background: var(--late); }
+.renov-legenda .saiu, .renov-barra .saiu, .renov-pt.saiu { background: var(--bad); }
+#fin-renov tr.clicavel { cursor: pointer; }
+#fin-renov tr.clicavel:hover td { background: var(--bg); }
+#fin-renov tr.renov-det td { background: var(--bg); padding: 6px 12px 10px; }
+.renov-lista { display: flex; flex-direction: column; gap: 6px; }
+.renov-it { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.renov-it .nome { font-weight: 600; cursor: pointer; }
+.renov-it .renov-res { margin-left: auto; color: var(--muted); font-size: 12px; }
+.renov-col-barra { width: 160px; }
+
+@media (max-width: 860px) {
+  .renov-col-barra { display: none; }
+  #fin-renov { font-size: 13px; }
+  #fin-renov th, #fin-renov td { padding: 8px 6px; }
+  .renov-it .renov-res { margin-left: 0; width: 100%; }
+  .kpis-prev { grid-template-columns: 1fr 1fr; }
+  .rating label span { width: 44px; height: 44px; }
+  #ex-presets { display: flex; flex-wrap: wrap; }
+}

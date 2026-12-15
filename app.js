@@ -1,5 +1,5 @@
 import { createClient } from './vendor/supabase-js-2.119.2.mjs';   // alojado no próprio site (sem CDN de terceiros)
-import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612141609';
+import { SUPABASE_URL, SUPABASE_KEY, DIAS_AVISO, HW_OPCOES, SESSAO_MINUTOS, SESSAO_MAX_HORAS } from './config.js?v=202612151745';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -235,18 +235,29 @@ function esqueleto() {
 }
 
 // ---------------------------------------------------------------- dados
+/** Lê todas as linhas de uma consulta, em blocos de 1000 (limite do Supabase por pedido) */
+async function lerTudo(consulta, bloco = 1000) {
+  const todas = [];
+  for (let i = 0; ; i += bloco) {
+    const { data, error } = await consulta().range(i, i + bloco - 1);
+    if (error) return { data: null, error };
+    todas.push(...data);
+    if (data.length < bloco) return { data: todas, error: null };
+  }
+}
 async function carregar() {
   const { data: admin } = await sb.rpc('is_admin');
   if (!admin) { const { data: { session } } = await sb.auth.getSession(); carregado = false; return mostrar(session); }
-  const [r1, rc, rs, rm, rnp, rp, rrv, rcm] = await Promise.all([
+  const [r1, rc, rs, rm, rnp, rp, rrv, rcm, rrh] = await Promise.all([
     sb.from('subscribers_status').select('*').order('payment_due_date'),
     sb.from('type_costs').select('*').order('type'),
-    sb.from('app_settings').select('*').in('key', ['whatsapp_template', 'whatsapp_thanks']),
+    sb.from('app_settings').select('*').in('key', ['whatsapp_template', 'whatsapp_thanks', 'feedback_template']),
     sb.from('payment_methods').select('name,sort_order').order('sort_order').order('name'),
     sb.from('renewals').select('id,subscriber_id,payment_date,period_start,period_end,value,commission,payment_method,notes').eq('paid', false).order('payment_date'),
     sb.from('renewals').select('payment_date,value,commission,paid,payment_method').gte('payment_date', somaMeses(hojeISO().slice(0, 8) + '01', -11)),
     sb.from('resellers').select('*').order('name'),
-    sb.from('renewals').select('id,subscriber_id,reseller_id,payment_date,period_start,period_end,value,commission,paid,commission_paid,commission_paid_at,commission_paid_method,commission_paid_notes').gt('commission', 0).not('reseller_id', 'is', null).order('payment_date', { ascending: false })
+    sb.from('renewals').select('id,subscriber_id,reseller_id,payment_date,period_start,period_end,value,commission,paid,commission_paid,commission_paid_at,commission_paid_method,commission_paid_notes').gt('commission', 0).not('reseller_id', 'is', null).order('payment_date', { ascending: false }),
+    lerTudo(() => sb.from('renewals').select('id,subscriber_id,payment_date,period_start,period_end,paid').gte('period_end', somaMeses(hojeISO().slice(0, 8) + '01', -12)).order('period_start').order('id')),
   ]);
   S.erroCustos = rc.error ? rc.error.message : null;
   S.metodos = rm.error ? [] : rm.data.map((m) => m.name);
@@ -254,6 +265,7 @@ async function carregar() {
   const def = (k) => (!rs.error && rs.data.find((x) => x.key === k)?.value) || null;
   S.waTemplate = def('whatsapp_template') || 'Olá {owner}! A sua subscrição {id} vence a {data} (daqui a {dias} dias). Valor da renovação: {valor}. Obrigado!';
   S.waObrigado = def('whatsapp_thanks') || OBRIGADO_DEFAULT;
+  S.fbTemplate = def('feedback_template') || FEEDBACK_DEFAULT;
   if (r1.error) {
     toast('Erro a carregar subscritores: ' + r1.error.message, true);
     renderConfig();
@@ -265,6 +277,7 @@ async function carregar() {
   S.revend = rrv.error ? [] : rrv.data;
   S.erroRevend = rrv.error ? rrv.error.message : null;
   S.comissoes = rcm.error ? [] : rcm.data.filter((c) => c.reseller_id);
+  S.renovHist = rrh.error ? [] : rrh.data;
   preencherFiltros();
   renderConfig();
   renderPainel();
@@ -366,7 +379,7 @@ function renderPainel() {
   };
   secao('#lista-a-terminar', 'a_terminar', aTerminar, (s) => item(s, botaoWA(s)), 'Nada a vencer. 👌');
   secao('#lista-em-atraso', 'em_atraso', emAtraso, (s) => item(s, botaoWA(s) + bDesligar(s)), 'Ninguém em atraso. 👌');
-  secao('#lista-desligados', 'desligado', desligados, (s) => item(s, bManter(s)), 'Nenhum desligado.');
+  secao('#lista-desligados', 'desligado', desligados, (s) => item(s, botaoAval(s) + bManter(s)), 'Nenhum desligado.');
   secao('#lista-arquivados', 'arquivado', arquivados, (s) => item(s), 'Nenhum arquivado.');
 
   // ---- Por receber (pagamentos registados como não pagos)
@@ -635,16 +648,17 @@ function graficoLinha(el, pts) {
   svg.addEventListener('pointerleave', () => { tip.classList.add('hidden'); cruz.classList.add('hidden'); });
 }
 /** Barras horizontais com nome e valor escritos (sem depender só da cor) */
-function barrasH(el, itens, unidade) {
+function barrasH(el, itens, unidade, opc = {}) {
+  const fmt = opc.inteiro ? (v) => String(v) : eur;
   if (!el) return;
   if (!itens.length) { el.innerHTML = '<p class="vazio">Sem dados.</p>'; return; }
   const max = Math.max(1, ...itens.map((x) => Math.abs(x.v)));
   const tot = itens.reduce((t, x) => t + x.v, 0);
   el.innerHTML = `<div class="barras" role="list" aria-label="${esc(unidade)}">${itens.map((x) => `
-    <div class="barra-l" role="listitem" title="${esc(x.rot)}: ${eur(x.v)} ${esc(unidade)}${x.sub ? ' · ' + esc(x.sub) : ''}">
+    <div class="barra-l" role="listitem" title="${esc(x.rot)}: ${fmt(x.v)} ${esc(unidade)}${x.sub ? ' · ' + esc(x.sub) : ''}">
       <span class="b-rot">${esc(x.rot)}<small>${esc(x.sub || '')}</small></span>
       <span class="b-pista"><i style="width:${Math.max(1, (Math.abs(x.v) / max) * 100)}%;background:${x.cor || 'var(--off)'}" class="${x.v < 0 ? 'neg' : ''}"></i></span>
-      <span class="b-val">${eur(x.v)}${tot > 0 && x.v >= 0 ? `<small>${Math.round((x.v / tot) * 100)}%</small>` : ''}</span>
+      <span class="b-val">${fmt(x.v)}${tot > 0 && x.v >= 0 ? `<small>${Math.round((x.v / tot) * 100)}%</small>` : ''}</span>
     </div>`).join('')}</div>`;
 }
 
@@ -796,6 +810,86 @@ $('#rv-tabela').addEventListener('click', (e) => {
   if (ed) abrirRevendedor(S.revend.find((r) => r.id === ed.dataset.rvEditar));
 });
 $('#rv-fechar').addEventListener('click', () => { rvSel = null; rvMarcadas.clear(); renderRevendedores(); });
+$('#rv-extrato').addEventListener('click', () => { const r = S.revend.find((x) => x.id === rvSel); if (r) abrirExtrato(r); });
+
+/** Extrato de comissões de um revendedor: texto para enviar (WhatsApp) e CSV */
+function abrirExtrato(r) {
+  const hoje = hojeISO(), ini = hoje.slice(0, 8) + '01';
+  const ultimoDia = (d) => { const x = new Date(d.slice(0, 7) + '-01T12:00:00'); x.setMonth(x.getMonth() + 1, 0); return x.toISOString().slice(0, 10); };
+  const mesPass = somaMeses(ini, -1);
+  const PRESETS = {
+    mes_passado: [mesPass, ultimoDia(mesPass), 'Mês passado'],
+    este_mes: [ini, hoje, 'Este mês'],
+    m3: [somaMeses(ini, -2), hoje, '3 meses'],
+    m12: [somaMeses(ini, -11), hoje, '12 meses'],
+    tudo: ['2000-01-01', hoje, 'Tudo'],
+  };
+  const corpo = abrirModal(`Extrato de comissões — ${r.name}`, `
+    <div class="seg" role="group" aria-label="Período" id="ex-presets">${Object.entries(PRESETS).map(([k, v]) => `<button type="button" data-ex="${k}">${v[2]}</button>`).join('')}</div>
+    <form class="form" id="form-ex" style="margin-top:12px">
+      <label>De<input name="de" type="date" value="${PRESETS.mes_passado[0]}"></label>
+      <label>Até<input name="ate" type="date" value="${PRESETS.mes_passado[1]}"></label>
+      <label class="check full"><input type="checkbox" name="porpagar" checked> Incluir as comissões ainda por pagar</label>
+      <label class="check full"><input type="checkbox" name="owner"> Incluir o nome do cliente (Owner)</label>
+      <label class="check full"><input type="checkbox" name="notas"> Incluir as notas internas do pagamento</label>
+    </form>
+    <p class="muted small">"Pagas" são as comissões com data de pagamento dentro do período. As "por pagar" são todas as que estão em dívida hoje, de qualquer data.</p>
+    <textarea id="ex-texto" rows="12" spellcheck="false"></textarea>
+    <div class="row end"><button class="btn" type="button" data-close>Fechar</button><button class="btn ghost" type="button" id="ex-csv">Exportar CSV</button><button class="btn wa" type="button" id="ex-copiar">Copiar texto</button></div>`);
+  const form = $('#form-ex', corpo), ta = $('#ex-texto', corpo);
+  const subPorId = new Map(S.subs.map((s) => [s.id, s]));
+  const dados = () => {
+    const de = form.de.value || '0000-01-01', ate = form.ate.value || hoje;
+    const minhas = S.comissoes.filter((c) => c.reseller_id === r.id);
+    const pagas = minhas.filter((c) => c.commission_paid && c.commission_paid_at >= de && c.commission_paid_at <= ate)
+      .sort((a, b) => a.commission_paid_at.localeCompare(b.commission_paid_at) || a.payment_date.localeCompare(b.payment_date));
+    const porPagar = form.porpagar.checked ? minhas.filter((c) => estadoCom(c) === 'porpagar').sort((a, b) => a.payment_date.localeCompare(b.payment_date)) : [];
+    return { de, ate, pagas, porPagar };
+  };
+  const quem = (c) => { const s = subPorId.get(c.subscriber_id); return s ? `${s.code}${form.owner.checked && s.owner ? ' (' + s.owner + ')' : ''}` : '—'; };
+  const soma = (l) => l.reduce((t, c) => t + Number(c.commission || 0), 0);
+  const gerar = () => {
+    const { de, ate, pagas, porPagar } = dados();
+    const periodo = de <= '2000-01-01' ? `até ${fmtData(ate)}` : `${fmtData(de)} a ${fmtData(ate)}`;
+    const l = [`*Extrato de comissões — ${r.name}*`, `Período: ${periodo}`, ''];
+    l.push(`*Pagas no período (${pagas.length}): ${eur(soma(pagas))}*`);
+    if (!pagas.length) l.push('— nenhuma —');
+    for (const c of pagas) {
+      l.push(`• ${fmtData(c.commission_paid_at)} · ${quem(c)} · ${eur(c.commission)}${c.commission_paid_method ? ' · ' + c.commission_paid_method : ''}`);
+      l.push(`   pagamento do cliente a ${fmtData(c.payment_date)} · período ${fmtData(c.period_start)} → ${fmtData(c.period_end)}`);
+      if (form.notas.checked && c.commission_paid_notes) l.push(`   nota: ${c.commission_paid_notes}`);
+    }
+    if (form.porpagar.checked) {
+      l.push('', `*Por pagar (${porPagar.length}): ${eur(soma(porPagar))}*`);
+      if (!porPagar.length) l.push('— nada em dívida —');
+      for (const c of porPagar) l.push(`• ${quem(c)} · ${eur(c.commission)} · cliente pagou a ${fmtData(c.payment_date)}`);
+    }
+    ta.value = l.join('\n');
+    $$('#ex-presets button', corpo).forEach((b) => { const p = PRESETS[b.dataset.ex]; b.setAttribute('aria-pressed', String(p[0] === form.de.value && p[1] === form.ate.value)); });
+  };
+  $('#ex-presets', corpo).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ex]'); if (!b) return;
+    [form.de.value, form.ate.value] = PRESETS[b.dataset.ex]; gerar();
+  });
+  form.addEventListener('change', gerar);
+  gerar();
+  $('#ex-copiar', corpo).addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(ta.value); toast('Extrato copiado — cola no WhatsApp.'); }
+    catch { ta.focus(); ta.select(); toast('Seleciona o texto e copia (Ctrl+C / partilhar).'); }
+  });
+  $('#ex-csv', corpo).addEventListener('click', () => {
+    const { de, ate, pagas, porPagar } = dados();
+    const cel = (v) => { const t = String(v ?? ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const num = (v) => String(Number(v || 0).toFixed(2)).replace('.', ',');
+    const cab = ['Revendedor', 'Estado', 'Paga em', 'Método', 'ID', ...(form.owner.checked ? ['Owner'] : []), 'Pagamento do cliente', 'Início', 'Fim', 'Value', 'Comissão', ...(form.notas.checked ? ['Nota'] : [])];
+    const linha = (c, est) => { const s = subPorId.get(c.subscriber_id); return [r.name, est, est === 'Paga' ? fmtData(c.commission_paid_at) : '', est === 'Paga' ? c.commission_paid_method || '' : '', s?.code || '', ...(form.owner.checked ? [s?.owner || ''] : []), fmtData(c.payment_date), fmtData(c.period_start), fmtData(c.period_end), num(c.value), num(c.commission), ...(form.notas.checked ? [est === 'Paga' ? c.commission_paid_notes || '' : ''] : [])].map(cel).join(';'); };
+    const linhas = [cab.join(';'), ...pagas.map((c) => linha(c, 'Paga')), ...porPagar.map((c) => linha(c, 'Por pagar'))];
+    const blob = new Blob(['﻿' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    const slug = r.name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'revendedor';
+    a.href = URL.createObjectURL(blob); a.download = `comissoes-${slug}-${de <= '2000-01-01' ? 'tudo' : de}-a-${ate}.csv`; a.click(); URL.revokeObjectURL(a.href);
+  });
+}
 $('#rv-filtro').addEventListener('change', () => { rvMarcadas.clear(); renderRvDetalhe(); });
 $('#rv-comissoes').addEventListener('change', (e) => {
   if (e.target.id === 'rv-sel-todas') {
@@ -1243,6 +1337,61 @@ $('#cal-seg').addEventListener('click', () => { calMes = somaMeses(calMes + '-01
 $('#cal-hoje').addEventListener('click', () => { calMes = hojeISO().slice(0, 7); calDia = hojeISO(); renderCalendario(); });
 
 // ---------------------------------------------------------------- financeiro
+let finPrev = lerLS('fin.previsao', 12);   // 3, 6 ou 12 meses
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-seg-prev] button');
+  if (!b) return;
+  finPrev = Number(b.dataset.p); gravarLS('fin.previsao', finPrev);
+  renderFinanceiro();
+});
+let renovAberto = null;   // mês aberto no detalhe da taxa de renovação
+document.addEventListener('click', (e) => {
+  const tr = e.target.closest('[data-renov-mes]');
+  if (!tr || e.target.closest('[data-aval],[data-editar]')) return;
+  renovAberto = renovAberto === tr.dataset.renovMes ? null : tr.dataset.renovMes;
+  renderFinanceiro();
+});
+
+/**
+ * Taxa de renovação: cada fim de período (dos pagamentos registados e do PaymentDueDate atual)
+ * nos últimos 12 meses, já passado, e o que aconteceu a seguir.
+ *   tempo   = renovou até à data de fim · tarde = renovou depois · pendente = ainda ligado sem pagar · saiu
+ */
+function calcRenovacoes() {
+  const hoje = hojeISO();
+  const desde = somaMeses(hoje.slice(0, 8) + '01', -11);
+  const subPorId = new Map(S.subs.map((s) => [s.id, s]));
+  const porSub = new Map();
+  for (const r of S.renovHist || []) { if (!porSub.has(r.subscriber_id)) porSub.set(r.subscriber_id, []); porSub.get(r.subscriber_id).push(r); }
+  const eventos = [], vistos = new Set();
+  const juntar = (s, fim, inicio) => {
+    if (!fim || fim < desde || fim >= hoje) return;
+    const k = s.id + '|' + fim;
+    if (vistos.has(k)) return;
+    vistos.add(k);
+    const seguinte = (porSub.get(s.id) || []).filter((x) => x.period_end > fim && x.period_start > (inicio || '0000'))
+      .sort((a, b) => a.period_start.localeCompare(b.period_start))[0];
+    let res, quando = null;
+    if (seguinte) { quando = seguinte.payment_date; res = quando <= fim ? 'tempo' : 'tarde'; }
+    else if (s.payment_due_date && s.payment_due_date > fim) { quando = s.last_payment_date; res = !quando || quando <= fim ? 'tempo' : 'tarde'; }
+    else res = SAIU.includes(s.status) ? 'saiu' : 'pendente';
+    eventos.push({ s, fim, res, quando });
+  };
+  for (const [id, lista] of porSub) { const s = subPorId.get(id); if (s) lista.forEach((r) => juntar(s, r.period_end, r.period_start)); }
+  for (const s of S.subs) juntar(s, s.payment_due_date, null);
+  const meses = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(new Date().getFullYear(), new Date().getMonth() - i, 1);
+    const chave = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const ev = eventos.filter((e) => e.fim.slice(0, 7) === chave);
+    const c = { tempo: 0, tarde: 0, pendente: 0, saiu: 0 };
+    ev.forEach((e) => { c[e.res] += 1; });
+    meses.push({ chave, rot: d.toLocaleDateString('pt-PT', { month: 'short', year: '2-digit' }).replace('.', ''), ev, ...c, n: ev.length });
+  }
+  const tot = meses.reduce((a, m) => ({ tempo: a.tempo + m.tempo, tarde: a.tarde + m.tarde, pendente: a.pendente + m.pendente, saiu: a.saiu + m.saiu, n: a.n + m.n }), { tempo: 0, tarde: 0, pendente: 0, saiu: 0, n: 0 });
+  const taxa = (x) => (x.tempo + x.tarde + x.saiu ? (x.tempo + x.tarde) / (x.tempo + x.tarde + x.saiu) : null);
+  return { meses, tot, taxa };
+}
 let finPeriodoMetodos = (() => { try { return Number(JSON.parse(localStorage.getItem('fin.periodoMetodos'))) || 12; } catch { return 12; } })();   // 1, 6 ou 12 meses
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-seg-metodos] button');
@@ -1283,22 +1432,25 @@ function renderFinanceiro() {
   // ---- previsão 12 meses (pelas datas de renovação)
   const hoje = new Date();
   const meses = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < finPrev; i++) {
     const d = new Date(hoje.getFullYear(), hoje.getMonth() + i, 1);
     meses.push({ chave: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, rot: d.toLocaleDateString('pt-PT', { month: 'short', year: '2-digit' }).replace('.', ''), n: 0, r: 0, c: 0, k: custosM });
   }
-  const limite = meses[11].chave, primeiro = meses[0].chave;
+  const limite = meses[meses.length - 1].chave, primeiro = meses[0].chave;
+  let atrasoR = 0, atrasoN = 0;
   for (const s of ligados) {
     let venc = s.payment_due_date;
     if (!venc) continue;
     while (venc.slice(0, 7) <= limite) {
       const m = meses.find((x) => x.chave === (venc.slice(0, 7) < primeiro ? primeiro : venc.slice(0, 7)));   // atrasados contam no mês atual
       m.n += 1; m.r += Number(s.value || 0); m.c += Number(s.commission || 0);
+      if (venc < hojeISO()) { atrasoR += Number(s.value || 0); atrasoN += 1; }
       venc = proximoVenc(venc, s.periodicity);
     }
   }
   meses.forEach((m) => { m.l = m.r - m.c - m.k; });
   const max = Math.max(1, ...meses.map((m) => Math.abs(m.l)));
+  $('#fin-meses').style.gridTemplateColumns = `repeat(${meses.length}, 1fr)`;
   $('#fin-meses').innerHTML = meses.map((m) => `<div class="mes" title="${m.rot}: líquido ${eur(m.l)}">
       <span class="v">${m.l ? Math.round(m.l).toLocaleString('pt-PT') : ''}</span>
       <div class="barra ${m.l < 0 ? 'neg' : ''}" style="height:${(Math.abs(m.l) / max) * 110}px"></div>
@@ -1306,7 +1458,20 @@ function renderFinanceiro() {
   const tp = meses.reduce((a, m) => ({ n: a.n + m.n, r: a.r + m.r, c: a.c + m.c, k: a.k + m.k, l: a.l + m.l }), { n: 0, r: 0, c: 0, k: 0, l: 0 });
   $('#fin-previsao').innerHTML = `<thead><tr><th>Mês</th><th class="num">Renovações</th><th class="num">A receber</th><th class="num">Comissões</th><th class="num">Custos</th><th class="num">Líquido</th></tr></thead>
     <tbody>${meses.map((m) => `<tr><td>${m.rot}</td><td class="num">${m.n}</td><td class="num">${eur(m.r)}</td><td class="num">${eur(m.c)}</td><td class="num">${eur(m.k)}</td><td class="num ${m.l < 0 ? 'neg' : ''}">${eur(m.l)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td>12 meses</td><td class="num">${tp.n}</td><td class="num">${eur(tp.r)}</td><td class="num">${eur(tp.c)}</td><td class="num">${eur(tp.k)}</td><td class="num ${tp.l < 0 ? 'neg' : ''}">${eur(tp.l)}</td></tr></tfoot>`;
+    <tfoot><tr><td>${finPrev} meses</td><td class="num">${tp.n}</td><td class="num">${eur(tp.r)}</td><td class="num">${eur(tp.c)}</td><td class="num">${eur(tp.k)}</td><td class="num ${tp.l < 0 ? 'neg' : ''}">${eur(tp.l)}</td></tr></tfoot>`;
+  $$('[data-seg-prev] button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.p) === finPrev)));
+  $('#fin-prev-titulo').textContent = `Previsão dos próximos ${finPrev} meses`;
+  // cenário ajustado: aplica a taxa de renovação dos últimos 12 meses às receitas e comissões
+  const ren = calcRenovacoes();
+  const taxa = ren.taxa(ren.tot);
+  const ajust = taxa == null ? null : (tp.r - tp.c) * taxa - tp.k;
+  $('#fin-prev-kpis').innerHTML = `
+    <div class="kpi"><div class="lbl">A receber</div><div class="val">${eur(tp.r)}</div><div class="sub">${tp.n} renovaç${tp.n === 1 ? 'ão' : 'ões'}${atrasoN ? ` · inclui ${eur(atrasoR)} em atraso (${atrasoN})` : ''}</div></div>
+    <div class="kpi"><div class="lbl">Comissões</div><div class="val">${eur(tp.c)}</div><div class="sub">a pagar aos revendedores</div></div>
+    <div class="kpi"><div class="lbl">Custos</div><div class="val">${eur(tp.k)}</div><div class="sub">${eur(custosM)} por mês</div></div>
+    <div class="kpi"><div class="lbl">Líquido (todos renovam)</div><div class="val"${neg(tp.l)}>${eur(tp.l)}</div><div class="sub">cenário otimista</div></div>
+    <div class="kpi"><div class="lbl">Líquido ajustado</div><div class="val"${neg(ajust ?? 0)}>${ajust == null ? '—' : eur(ajust)}</div><div class="sub">${taxa == null ? 'ainda sem histórico de renovações' : `com a taxa de renovação de ${Math.round(taxa * 100)}%`}</div></div>`;
+  renderRenovacoes(ren);
 
   // ---- por método de pagamento (só pagos; período escolhido: este mês / 6 / 12 meses)
   const mesAtual = hojeISO().slice(0, 7);
@@ -1352,6 +1517,42 @@ function renderFinanceiro() {
   $('#fin-historico').innerHTML = `<thead><tr><th>Mês</th><th class="num">Pagamentos</th><th class="num">Recebido</th><th class="num">Comissões</th><th class="num">Recebido − comissões</th><th class="num">Registado como não pago</th></tr></thead>
     <tbody>${hist.reverse().map((h) => `<tr><td>${h.rot}</td><td class="num">${h.n}</td><td class="num">${eur(h.v)}</td><td class="num">${eur(h.c)}</td><td class="num">${eur(h.v - h.c)}</td><td class="num">${h.pend ? eur(h.pend) : '—'}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td>12 meses</td><td class="num">${th.n}</td><td class="num">${eur(th.v)}</td><td class="num">${eur(th.c)}</td><td class="num">${eur(th.v - th.c)}</td><td class="num">${th.pend ? eur(th.pend) : '—'}</td></tr></tfoot>`;
+}
+
+const RES = { tempo: ['Renovou a tempo', 'ok'], tarde: ['Renovou com atraso', 'tarde'], pendente: ['Em atraso, por decidir', 'pend'], saiu: ['Não renovou', 'saiu'] };
+function renderRenovacoes(ren) {
+  const { meses, tot, taxa } = ren;
+  const pct = (x) => { const t = taxa(x); return t == null ? '—' : Math.round(t * 100) + '%'; };
+  const t12 = taxa(tot);
+  const ult3 = meses.slice(-3).reduce((a, m) => ({ tempo: a.tempo + m.tempo, tarde: a.tarde + m.tarde, saiu: a.saiu + m.saiu }), { tempo: 0, tarde: 0, saiu: 0 });
+  const t3 = taxa(ult3);
+  const tend = t12 != null && t3 != null ? (t3 - t12 > 0.02 ? ' · a subir ↗' : t12 - t3 > 0.02 ? ' · a descer ↘' : ' · estável') : '';
+  const desde = somaMeses(hojeISO().slice(0, 8) + '01', -11);
+  const saidas = S.subs.filter((s) => SAIU.includes(s.status) && (s.churn_reason || s.churn_rating) && (s.churn_at || s.payment_due_date || '') >= desde);
+  const notas = saidas.filter((s) => s.churn_rating);
+  const media = notas.length ? notas.reduce((t, s) => t + s.churn_rating, 0) / notas.length : null;
+  const semResp = meses.flatMap((m) => m.ev).filter((e) => e.res === 'saiu' && !e.s.churn_reason && !e.s.churn_rating);
+  $('#fin-renov-kpis').innerHTML = `
+    <div class="kpi"><div class="lbl">Taxa de renovação (12 meses)</div><div class="val">${t12 == null ? '—' : Math.round(t12 * 100) + '%'}</div><div class="sub">${tot.tempo + tot.tarde} de ${tot.tempo + tot.tarde + tot.saiu} renovaram</div></div>
+    <div class="kpi"><div class="lbl">Últimos 3 meses</div><div class="val">${t3 == null ? '—' : Math.round(t3 * 100) + '%'}</div><div class="sub">${t3 == null ? 'sem fins de período' : 'renovaram' + tend}</div></div>
+    <div class="kpi"><div class="lbl">Renovaram com atraso</div><div class="val">${tot.tempo + tot.tarde ? Math.round((tot.tarde / (tot.tempo + tot.tarde)) * 100) + '%' : '—'}</div><div class="sub">${tot.tarde} depois da data de fim</div></div>
+    <div class="kpi late"><div class="lbl">Por decidir</div><div class="val">${tot.pendente}</div><div class="sub">em atraso, ainda ligados</div></div>
+    <div class="kpi bad"><div class="lbl">Não renovaram</div><div class="val">${tot.saiu}</div><div class="sub">${semResp.length ? `${semResp.length} sem avaliação registada` : 'todos com avaliação'}${media != null ? ` · média ${media.toFixed(1).replace('.', ',')} ★` : ''}</div></div>`;
+  const barra = (m) => m.n ? `<div class="renov-barra" aria-hidden="true">${['tempo', 'tarde', 'pendente', 'saiu'].map((k) => m[k] ? `<i class="${RES[k][1]}" style="flex:${m[k]}"></i>` : '').join('')}</div>` : '';
+  $('#fin-renov').innerHTML = `<thead><tr><th>Fim do período</th><th class="num">Terminaram</th><th class="num">A tempo</th><th class="num">Com atraso</th><th class="num">Por decidir</th><th class="num">Não renovaram</th><th class="num">Taxa</th><th class="renov-col-barra"></th></tr></thead>
+    <tbody>${meses.slice().reverse().map((m) => `<tr class="${m.n ? 'clicavel' : ''}${renovAberto === m.chave ? ' selecionado' : ''}" ${m.n ? `data-renov-mes="${m.chave}" title="Ver quem terminou o período neste mês"` : ''}>
+        <td>${m.n ? (renovAberto === m.chave ? '▾ ' : '▸ ') : ''}${m.rot}</td><td class="num">${m.n || '—'}</td><td class="num">${m.tempo || '—'}</td><td class="num">${m.tarde || '—'}</td><td class="num">${m.pendente || '—'}</td><td class="num">${m.saiu ? `<b style="color:var(--bad)">${m.saiu}</b>` : '—'}</td><td class="num"><b>${pct(m)}</b></td><td class="renov-col-barra">${barra(m)}</td></tr>
+        ${renovAberto === m.chave ? `<tr class="renov-det"><td colspan="8"><div class="renov-lista">${m.ev.sort((a, b) => ['saiu', 'pendente', 'tarde', 'tempo'].indexOf(a.res) - ['saiu', 'pendente', 'tarde', 'tempo'].indexOf(b.res) || a.fim.localeCompare(b.fim)).map((e) => `<div class="renov-it">
+            <span class="renov-pt ${RES[e.res][1]}"></span><span class="nome" data-editar="${e.s.id}">${chipType(e.s.type)} ${esc(e.s.code)}</span>${e.s.owner ? `<span class="muted">${esc(e.s.owner)}</span>` : ''}
+            <span class="muted small">fim ${fmtData(e.fim)}${e.quando && e.res !== 'saiu' ? ` · pago ${fmtData(e.quando)}` : ''}</span><span class="renov-res">${RES[e.res][0]}</span>
+            ${e.res === 'saiu' ? (e.s.churn_reason || e.s.churn_rating ? `<span class="small">${esc(e.s.churn_reason || '')}${e.s.churn_rating ? ` <span class="estrelas">${estrelas(e.s.churn_rating)}</span>` : ''}</span>` : '') + botaoAval(e.s) : ''}</div>`).join('')}</div></td></tr>` : ''}`).join('')}</tbody>
+    <tfoot><tr><td>12 meses</td><td class="num">${tot.n}</td><td class="num">${tot.tempo}</td><td class="num">${tot.tarde}</td><td class="num">${tot.pendente}</td><td class="num">${tot.saiu}</td><td class="num">${pct(tot)}</td><td class="renov-col-barra"></td></tr></tfoot>`;
+  // motivos de saída
+  const porMotivo = new Map();
+  for (const x of saidas) { const k = x.churn_reason || 'Sem motivo indicado'; const o = porMotivo.get(k) || { n: 0, notas: [] }; o.n += 1; if (x.churn_rating) o.notas.push(x.churn_rating); porMotivo.set(k, o); }
+  const ordM = [...porMotivo.entries()].sort((a, b) => b[1].n - a[1].n);
+  barrasH($('#fin-motivos'), ordM.map(([k, o], i) => ({ rot: k, v: o.n, cor: `var(--cat-${(i % 8) + 1})`, sub: o.notas.length ? `média ${(o.notas.reduce((a, b) => a + b, 0) / o.notas.length).toFixed(1).replace('.', ',')} ★` : '' })), 'saídas', { inteiro: true });
+  if (!ordM.length) $('#fin-motivos').innerHTML = `<p class="vazio">Ainda sem respostas registadas. Usa o botão <b>Avaliação</b> nos desligados${semResp.length ? ` (${semResp.length} por pedir)` : ''}.</p>`;
 }
 
 // ---------------------------------------------------------------- lista
@@ -1530,6 +1731,7 @@ async function abrirSub(id, opc = {}) {
       <label>… até (vazio = sem prazo)<input name="keep_active_until" type="date" value="${esc(v.keep_active_until)}"></label>
       ${s ? `<label class="check full"><input type="checkbox" name="cancelado" ${s.active ? '' : 'checked'}> Cancelado (deixa de contar e de aparecer nos avisos)</label>` : ''}
     </form>
+    ${s && (SAIU.includes(s.status) || s.churn_reason || s.churn_rating) ? `<div class="saida-resumo">${resumoSaida(s)}<button class="btn sm wa" type="button" id="btn-aval-sub">Avaliação de saída</button></div>` : ''}
     ${s ? '<div class="hist-head"><h3>Histórico de pagamentos</h3><button class="btn sm" id="btn-add-pag" type="button">+ Adicionar pagamento</button></div><div id="linha-temporal" class="linha-temporal"></div><div id="historico" class="muted">A carregar…</div>' : ''}
     <div class="row">
       ${s ? '<button class="btn danger ghost" id="btn-apagar">Apagar</button><button class="btn ghost" id="btn-ver-audit">Ver auditoria</button>' : ''}
@@ -1569,6 +1771,8 @@ async function abrirSub(id, opc = {}) {
       keep_active_until: f.get('keep_active') ? t('keep_active_until') : null,
     };
     if (s) reg.active = !f.get('cancelado');
+    const cancelou = s && s.active && reg.active === false;
+    if (cancelou && !s.churn_at) reg.churn_at = hojeISO();
     const { error } = s ? await sb.from('subscribers').update(reg).eq('id', s.id) : await sb.from('subscribers').insert(reg);
     if (error) {
       const msg = error.code === '23505' ? `Já existe um subscritor com o ID "${reg.code}".` : error.message;
@@ -1577,6 +1781,7 @@ async function abrirSub(id, opc = {}) {
     fecharModal();
     toast(s ? 'Subscritor atualizado.' : 'Subscritor criado.');
     await carregar();
+    if (cancelou) { const n = S.subs.find((x) => x.id === s.id); if (n) abrirAvaliacao(n, { cancelou: true }); }
     if (opc.pref && ERP.res) await recompararErp(false);
   });
 
@@ -1597,6 +1802,7 @@ async function abrirSub(id, opc = {}) {
   });
 
   $('#btn-add-pag', corpo).addEventListener('click', () => abrirPagamento(s, null));
+  $('#btn-aval-sub', corpo)?.addEventListener('click', () => abrirAvaliacao(s, { voltar: true }));
   const { data, error } = await sb.from('renewals').select('*').eq('subscriber_id', s.id).order('period_start', { ascending: false }).order('payment_date', { ascending: false });
   const h = $('#historico', corpo);
   if (!h) return;
@@ -1819,7 +2025,7 @@ function abrirRenovar(id) {
 $('#btn-exportar').addEventListener('click', () => {
   const cols = [
     ['ID', 'code'], ['Code', 'erp_code'], ['PaymentDueDate', 'payment_due_date'], ['LastPaymentDate', 'last_payment_date'], ['Value', 'value'],
-    ['Commission', 'commission'], ['MonthlyCost', 'monthly_cost'], ['NetYear', 'net_year'], ['Owner', 'owner'] ['Type', 'type'], ['HW', 'hw'], ['Periodicity', 'periodicity'],
+    ['Commission', 'commission'], ['MonthlyCost', 'monthly_cost'], ['NetYear', 'net_year'], ['Owner', 'owner'], ['Reseller', 'reseller_name'], ['Type', 'type'], ['HW', 'hw'], ['Periodicity', 'periodicity'],
     ['Status', 'status'], ['DaysLeft', 'days_left'], ['Notes', 'notes'],
   ];
   const cel = (v) => {
@@ -2029,6 +2235,7 @@ function renderConfig() {
   renderMetodos();
   if (document.activeElement !== $('#wa-template')) { $('#wa-template').value = S.waTemplate; previewWA(); }
   if (document.activeElement !== $('#ob-template')) { $('#ob-template').value = S.waObrigado; previewObrigado(); }
+  if (document.activeElement !== $('#fb-template')) { $('#fb-template').value = S.fbTemplate; previewFb(); }
   const cont = (t) => S.subs.filter((s) => s.type === t).length;
   if (S.erroCustos) {
     $('#tabela-custos tbody').innerHTML = `<tr><td colspan="4" class="erro" style="white-space:normal">Não consegui ler os custos: ${esc(S.erroCustos)}.<br>
@@ -2128,6 +2335,110 @@ function abrirObrigado(s, r, titulo2 = 'Pagamento registado') {
   });
 }
 
+// ---------------------------------------------------------------- saída: avaliação e motivo (SMS)
+const SAIU = ['desligado', 'cancelado', 'arquivado'];
+const MOTIVOS = ['Preço', 'Já não precisa', 'Mudou para outro fornecedor', 'Qualidade / problemas técnicos', 'Apoio ao cliente', 'Dificuldade em pagar', 'Sem resposta', 'Outro'];
+const FEEDBACK_DEFAULT = 'Olá {owner}. A subscrição {id} terminou a {data}. De 1 a 5, como avalia o serviço? E porque decidiu não continuar? Obrigado!';
+function mensagemFeedback(s, tpl = S.fbTemplate) {
+  const v = { owner: s.owner || '', id: s.code, data: fmtData(s.payment_due_date || s.churn_at || hojeISO()), type: s.type || '', hw: s.hw || '' };
+  return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)).replace(/\s+([,.!?])/g, '$1').replace(/ {2,}/g, ' ').trim();
+}
+// SMS: 160 caracteres (GSM-7) ou 70 se houver acentos como ã, õ, ç, á (Unicode); mensagens longas dividem-se em partes de 153 / 67
+const GSM7 = new Set('@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà');
+const GSM7_EXT = new Set('^{}\\[~]|€');
+function contaSMS(txt) {
+  const chars = [...txt];
+  const gsm = chars.every((c) => GSM7.has(c) || GSM7_EXT.has(c));
+  const n = gsm ? chars.reduce((t, c) => t + (GSM7_EXT.has(c) ? 2 : 1), 0) : chars.length;
+  const [um, parte] = gsm ? [160, 153] : [70, 67];
+  return { n, gsm, partes: n === 0 ? 0 : n <= um ? 1 : Math.ceil(n / parte), limite: n <= um ? um : parte };
+}
+const estrelas = (n) => (n ? '★'.repeat(n) + '☆'.repeat(5 - n) : '');
+function resumoSaida(s) {
+  const partes = [];
+  if (s.churn_reason) partes.push(`Motivo: <b>${esc(s.churn_reason)}</b>`);
+  if (s.churn_rating) partes.push(`<span class="estrelas" title="${s.churn_rating} de 5">${estrelas(s.churn_rating)}</span>`);
+  if (s.churn_at) partes.push(`saída a ${fmtData(s.churn_at)}`);
+  if (!s.churn_reason && !s.churn_rating) partes.push(s.feedback_requested_at ? `Avaliação pedida a ${fmtData(s.feedback_requested_at)} · sem resposta registada` : 'Ainda sem avaliação de saída');
+  return `<div><span class="lbl-saida">👋 Saída</span> ${partes.join(' · ')}${s.churn_notes ? `<div class="muted small">“${esc(s.churn_notes)}”</div>` : ''}</div>`;
+}
+function botaoAval(s) {
+  const feito = s.churn_reason || s.churn_rating;
+  const marca = feito ? `<span class="notif" title="Resposta registada">✓ resp.</span>` : s.feedback_requested_at ? `<span class="notif" title="Mensagem copiada a ${fmtData(s.feedback_requested_at)}">✓ ${fmtData(s.feedback_requested_at).slice(0, 5)}</span>` : '';
+  return `${marca}<button class="btn sm ghost" data-aval="${s.id}" title="Pedir avaliação e o motivo de não continuar">Avaliação</button>`;
+}
+/** Mensagem (SMS) a pedir avaliação + registo da resposta do cliente */
+function abrirAvaliacao(s, opc = {}) {
+  const msg = mensagemFeedback(s);
+  const motivos = [...MOTIVOS, ...(s.churn_reason && !MOTIVOS.includes(s.churn_reason) ? [s.churn_reason] : [])];
+  const corpo = abrirModal(`Avaliação de saída — ${titulo(s)}`, `
+    ${opc.cancelou ? `<div class="info">${esc(s.code)} ficou cancelado. Queres pedir-lhe uma avaliação e o motivo?</div>` : ''}
+    <h3 class="sub-h">1 · Mensagem para enviar por SMS</h3>
+    <textarea id="fb-msg" rows="5">${esc(msg)}</textarea>
+    <div class="sms-cont" id="fb-cont"></div>
+    <div class="row fb-copiar">${s.feedback_requested_at ? `<span class="muted small">Copiada pela última vez a ${fmtData(s.feedback_requested_at)}</span><span class="spacer"></span>` : ''}<button class="btn wa" type="button" id="btn-fb-copiar">Copiar mensagem</button></div>
+    <h3 class="sub-h">2 · Resposta do cliente</h3>
+    <form class="form" id="form-fb">
+      <label>Motivo<select name="motivo"><option value="">— por registar —</option>${motivos.map((m) => `<option ${m === s.churn_reason ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+      <label>Data de saída<input name="data" type="date" value="${esc(s.churn_at || (s.payment_due_date && s.payment_due_date < hojeISO() ? s.payment_due_date : hojeISO()))}"></label>
+      <fieldset class="full rating"><legend>Avaliação do serviço</legend>
+        ${[1, 2, 3, 4, 5].map((n) => `<label title="${n} de 5"><input type="radio" name="nota" value="${n}" ${s.churn_rating === n ? 'checked' : ''}><span>${n}</span></label>`).join('')}
+        <button type="button" class="btn sm ghost" id="fb-sem-nota">Sem nota</button>
+      </fieldset>
+      <label class="full">Comentário do cliente<textarea name="comentario" rows="3" maxlength="2000" placeholder="O que o cliente respondeu…">${esc(s.churn_notes || '')}</textarea></label>
+    </form>
+    <div class="row end">${opc.voltar ? '<button class="btn" type="button" id="btn-fb-voltar">Voltar</button>' : '<button class="btn" type="button" data-close>Fechar</button>'}<button class="btn primary" type="button" id="btn-fb-gravar">Guardar resposta</button></div>`);
+  const ta = $('#fb-msg', corpo), form = $('#form-fb', corpo);
+  const atual = () => {
+    const c = contaSMS(ta.value);
+    $('#fb-cont', corpo).innerHTML = `${c.n} caracteres · <b>${c.partes} SMS</b>${c.gsm ? '' : ' <span title="Letras como ã, õ, ç, á, ê obrigam a codificação Unicode: 70 caracteres por SMS (67 em mensagens com várias partes)">· com acentos: 70 por SMS ⓘ</span>'}`;
+    $('#fb-cont', corpo).classList.toggle('longo', c.partes > 2);
+  };
+  ta.addEventListener('input', atual); atual();
+  $('#fb-sem-nota', corpo).addEventListener('click', () => $$('input[name=nota]', form).forEach((r) => { r.checked = false; }));
+  $('#btn-fb-copiar', corpo).addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(ta.value); toast('Mensagem copiada — cola na SMS.'); }
+    catch { ta.focus(); ta.select(); toast('Seleciona o texto e copia (Ctrl+C / partilhar).'); }
+    if (s.feedback_requested_at !== hojeISO()) {
+      const { error } = await sb.from('subscribers').update({ feedback_requested_at: hojeISO() }).eq('id', s.id);
+      if (!error) s.feedback_requested_at = hojeISO();
+    }
+  });
+  $('#btn-fb-voltar', corpo)?.addEventListener('click', () => abrirSub(s.id));
+  $('#btn-fb-gravar', corpo).addEventListener('click', async (e) => {
+    const f = new FormData(form);
+    const upd = { churn_reason: f.get('motivo') || null, churn_rating: f.get('nota') ? Number(f.get('nota')) : null, churn_notes: (f.get('comentario') || '').trim() || null, churn_at: f.get('data') || null };
+    e.target.disabled = true;
+    const { error } = await sb.from('subscribers').update(upd).eq('id', s.id);
+    if (error) { e.target.disabled = false; return toast('Erro ao guardar: ' + error.message, true); }
+    toast('Resposta registada.');
+    await carregar();
+    if (opc.voltar) abrirSub(s.id); else fecharModal();
+  });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-aval]');
+  if (!b || e.target.closest('#modal')) return;
+  const s = S.subs.find((x) => x.id === b.dataset.aval);
+  if (s) abrirAvaliacao(s);
+});
+function previewFb() {
+  const ex = S.subs.find((s) => SAIU.includes(s.status) && s.owner) || { code: 'S-001', owner: 'Ana Silva', payment_due_date: hojeISO(), type: 'C', hw: 'Router' };
+  const txt = mensagemFeedback(ex, $('#fb-template').value);
+  const c = contaSMS(txt);
+  $('#fb-preview').textContent = txt;
+  $('#fb-preview-cont').textContent = `${c.n} caracteres · ${c.partes} SMS${c.gsm ? '' : ' (com acentos: 70 por SMS)'}`;
+}
+$('#fb-template').addEventListener('input', previewFb);
+$('#btn-fb-guardar').addEventListener('click', async () => {
+  const value = $('#fb-template').value.trim();
+  if (!value) return toast('A mensagem não pode estar vazia.', true);
+  const { error } = await sb.from('app_settings').upsert({ key: 'feedback_template', value, updated_at: new Date().toISOString() });
+  if (error) return toast('Erro ao guardar: ' + error.message, true);
+  S.fbTemplate = value;
+  toast('Mensagem de avaliação guardada.');
+});
+
 // ---------------------------------------------------------------- mensagem de aviso (WhatsApp)
 function mensagemWA(s, tpl = S.waTemplate) {
   const v = { owner: s.owner || '', id: s.code, data: fmtData(s.payment_due_date), dias: s.days_left ?? '', valor: eur(s.value), type: s.type || '', hw: s.hw || '' };
@@ -2191,12 +2502,12 @@ $('#btn-wa-guardar').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- auditoria
 const AUD = { linhas: [], pagina: 0, tam: 200 };
-const ACOES = { criar: 'Criar', editar: 'Editar', renovar: 'Renovar', pagamento: 'Pagamento (histórico)', editar_pag: 'Editar pagamento', apagar_pag: 'Apagar pagamento', apagar: 'Apagar', aviso: 'Aviso copiado', ligar: 'Manter ligado', desligar: 'Desligar', config: 'Configuração' };
+const ACOES = { criar: 'Criar', editar: 'Editar', renovar: 'Renovar', pagamento: 'Pagamento (histórico)', editar_pag: 'Editar pagamento', apagar_pag: 'Apagar pagamento', apagar: 'Apagar', aviso: 'Aviso copiado', avaliacao: 'Avaliação pedida', ligar: 'Manter ligado', desligar: 'Desligar', config: 'Configuração' };
 const CAMPO = {
   code: 'ID', payment_due_date: 'PaymentDueDate', last_payment_date: 'LastPaymentDate', value: 'Value', commission: 'Commission',
   owner: 'Owner', type: 'Type', hw: 'HW', periodicity: 'Avença', active: 'Ativo', keep_active: 'Manter ligado', keep_active_until: 'Manter ligado até',
   notes: 'Notas', last_notified_at: 'Aviso copiado em', monthly_cost: 'Custo mensal',
-  erp_code: 'Code', reseller_id: 'Revendedor', commission_paid: 'Comissão paga', commission_paid_at: 'Comissão paga em', commission_paid_method: 'Método da comissão', commission_paid_notes: 'Nota da comissão', reseller: 'Revendedor',
+  erp_code: 'Code', reseller_id: 'Revendedor', commission_paid: 'Comissão paga', commission_paid_at: 'Comissão paga em', commission_paid_method: 'Método da comissão', commission_paid_notes: 'Nota da comissão', churn_at: 'Data de saída', churn_reason: 'Motivo de saída', churn_rating: 'Avaliação', churn_notes: 'Comentário de saída', feedback_requested_at: 'Avaliação pedida em', reseller: 'Revendedor',
   payment_date: 'Data do pagamento', period_start: 'Início do período', period_end: 'Fim do período', paid: 'Pago', payment_method: 'Método',
 };
 function valorAud(k, v) {
@@ -2226,10 +2537,11 @@ function detalhesAud(r) {
     case 'renovar':
       return `Pagamento a <b>${fmtData(d.payment_date)}</b> · período ${fmtData(d.period_start)} → <b>${fmtData(d.period_end)}</b> · Value <b>${eur(d.value)}</b> · Commission ${eur(d.commission)} · ${d.payment_method ? 'método <b>' + esc(d.payment_method) + '</b> · ' : ''}${d.paid ? 'pago' : '<b>não pago</b>'}${d.reseller ? ` · revendedor <b>${esc(d.reseller)}</b>${d.commission_paid ? ` (comissão paga${d.commission_paid_method ? ' por ' + esc(d.commission_paid_method) : ''})` : ''}` : ''}${d.notes ? ' · ' + esc(d.notes) : ''}`;
     case 'aviso': return 'Mensagem de aviso copiada para o WhatsApp';
+    case 'avaliacao': return 'Mensagem a pedir avaliação copiada (SMS)';
     case 'ligar': return `Mantido ligado com o pagamento em atraso${d.keep_active_until?.[1] ? ` até <b>${fmtData(d.keep_active_until[1])}</b>` : ' (sem prazo)'}`;
     case 'desligar': return 'Passou a desligado';
     case 'config': {
-      const alvo = r.entity === 'type_cost' ? `Custo do Type <b>${esc(r.record_id)}</b>` : r.entity === 'payment_method' ? `Método de pagamento <b>${esc(r.record_id)}</b>` : r.entity === 'reseller' ? `Revendedor <b>${esc(r.record_id)}</b>` : `Definição <b>${r.record_id === 'whatsapp_template' ? 'mensagem de aviso' : r.record_id === 'whatsapp_thanks' ? 'mensagem de agradecimento' : esc(r.record_id)}</b>`;
+      const alvo = r.entity === 'type_cost' ? `Custo do Type <b>${esc(r.record_id)}</b>` : r.entity === 'payment_method' ? `Método de pagamento <b>${esc(r.record_id)}</b>` : r.entity === 'reseller' ? `Revendedor <b>${esc(r.record_id)}</b>` : `Definição <b>${r.record_id === 'whatsapp_template' ? 'mensagem de aviso' : r.record_id === 'whatsapp_thanks' ? 'mensagem de agradecimento' : r.record_id === 'feedback_template' ? 'mensagem de avaliação' : esc(r.record_id)}</b>`;
       if (d.op === 'criar') return `${alvo} criado(a): ${lista(d.novo || {})}`;
       if (d.op === 'apagar') return `${alvo} apagado(a)`;
       return `${alvo}<br>${difs(d['alterações'] || {})}`;

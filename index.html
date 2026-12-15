@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=202612141609">
+  <link rel="stylesheet" href="styles.css?v=202612151745">
 </head>
 <body>
   <!-- Login -->
@@ -208,7 +208,7 @@
           </div>
         </div>
         <div class="card hidden" id="rv-detalhe">
-          <div class="card-head"><h2 id="rv-det-titulo"></h2><button class="btn sm ghost" id="rv-fechar" type="button">✕ Fechar</button></div>
+          <div class="card-head"><h2 id="rv-det-titulo"></h2><div class="acoes"><button class="btn sm" id="rv-extrato" type="button">📄 Extrato</button><button class="btn sm ghost" id="rv-fechar" type="button">✕ Fechar</button></div></div>
           <div class="toolbar">
             <select id="rv-filtro">
               <option value="porpagar">Por pagar</option>
@@ -241,9 +241,20 @@
           <div class="scroll" style="border:none;max-height:none"><table class="tabela" id="fin-types"></table></div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>Previsão dos próximos 12 meses</h2><span class="muted">pelas datas de renovação · assume que todos os ligados renovam</span></div>
+          <div class="card-head"><h2 id="fin-prev-titulo">Previsão dos próximos 12 meses</h2><div class="seg" role="group" aria-label="Horizonte da previsão" data-seg-prev><button type="button" data-p="3">3 meses</button><button type="button" data-p="6">6 meses</button><button type="button" data-p="12">12 meses</button></div></div>
+          <p class="muted small" style="margin:-4px 0 12px">Pelas datas de renovação dos subscritores ligados (os em atraso contam no mês atual). O líquido ajustado aplica a taxa de renovação dos últimos 12 meses.</p>
+          <div class="kpis kpis-prev" id="fin-prev-kpis"></div>
           <div id="fin-meses" class="meses"></div>
           <div class="scroll" style="border:none;max-height:none;margin-top:14px"><table class="tabela" id="fin-previsao"></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>🔁 Taxa de renovação</h2><span class="muted">últimos 12 meses · pelo mês em que o período terminou</span></div>
+          <p class="muted small" style="margin:-4px 0 12px">Taxa = renovaram ÷ (renovaram + não renovaram). Os que estão em atraso mas ainda ligados ficam "por decidir" e não entram na taxa. Usa o histórico de pagamentos registado na app e o Payment Due Date atual. Clica num mês para ver quem terminou o período.</p>
+          <div class="kpis" id="fin-renov-kpis"></div>
+          <div class="renov-legenda"><span><i class="ok"></i>a tempo</span><span><i class="tarde"></i>com atraso</span><span><i class="pend"></i>por decidir</span><span><i class="saiu"></i>não renovou</span></div>
+          <div class="scroll" style="border:none;max-height:none"><table class="tabela" id="fin-renov"></table></div>
+          <h3 class="sub-h" style="margin-top:18px">👋 Motivos de saída <span class="muted small" style="font-weight:400">· respostas registadas nos últimos 12 meses</span></h3>
+          <div id="fin-motivos"></div>
         </div>
         <div class="card">
           <div class="card-head"><h2>Por método de pagamento</h2><div class="seg" role="group" aria-label="Período" data-seg-metodos><button type="button" data-p="1">Este mês</button><button type="button" data-p="6">6 meses</button><button type="button" data-p="12">12 meses</button></div></div><p class="muted small fin-periodo-txt" style="margin:-4px 0 12px"></p>
@@ -387,6 +398,14 @@
           <p class="muted small">Pré-visualização: <span id="ob-preview"></span></p>
           <div class="row"><button id="btn-ob-guardar" class="btn primary">Guardar mensagem</button></div>
         </div>
+        <div class="card" style="max-width:640px">
+          <h2>Mensagem de avaliação (SMS)</h2>
+          <p class="muted">Para quem não renovou ou cancelou: pede uma avaliação de 1 a 5 e o motivo de não continuar. Copia-se no botão <b>Avaliação</b> dos desligados e no Editar dos subscritores que saíram. Campos disponíveis:
+            <code>{owner}</code> <code>{id}</code> <code>{data}</code> <code>{type}</code> <code>{hw}</code></p>
+          <textarea id="fb-template" rows="4"></textarea>
+          <p class="muted small">Pré-visualização: <span id="fb-preview"></span><br><span id="fb-preview-cont"></span></p>
+          <div class="row"><button id="btn-fb-guardar" class="btn primary">Guardar mensagem</button></div>
+        </div>
       </section>
       <!-- Auditoria -->
       <section id="tab-auditoria" class="tab-panel hidden">
@@ -402,6 +421,7 @@
             <option value="apagar_pag">Apagar pagamento</option>
             <option value="apagar">Apagar</option>
             <option value="aviso">Aviso copiado</option>
+            <option value="avaliacao">Avaliação pedida</option>
             <option value="ligar">Manter ligado</option>
             <option value="desligar">Desligar</option>
             <option value="config">Configuração</option>
@@ -432,6 +452,6 @@
   <div id="toast" class="toast hidden"></div>
   <div id="toast-desfazer" class="toast desfazer hidden" role="status"></div>
 
-  <script type="module" src="app.js?v=202612141609"></script>
+  <script type="module" src="app.js?v=202612151745"></script>
 </body>
 </html>
